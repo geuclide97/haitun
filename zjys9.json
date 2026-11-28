@@ -10,15 +10,6 @@
       "filterable": 1
     },
     {
-      "key": "4K影视",
-      "name": "🐬4K影视.py",
-      "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/4K%E5%BD%B1%E8%A7%86.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
       "key": "Freeok",
       "name": "🐬Freeok.py",
       "type": 3,
@@ -199,15 +190,6 @@
       "filterable": 1
     },
     {
-      "key": "xigua",
-      "name": "🐬xigua.py",
-      "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/xigua.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
       "key": "云帧享",
       "name": "🐬云帧享.py",
       "type": 3,
@@ -248,6 +230,24 @@
       "name": "🐬山楂影视.py",
       "type": 3,
       "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E5%B1%B1%E6%A5%82%E5%BD%B1%E8%A7%86.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "影探",
+      "name": "🐬影探.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E5%BD%B1%E6%8E%A2.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "影探网页线",
+      "name": "🐬影探网页线.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E5%BD%B1%E6%8E%A2%E7%BD%91%E9%A1%B5%E7%BA%BF.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
