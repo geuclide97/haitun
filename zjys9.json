@@ -262,6 +262,15 @@
       "filterable": 1
     },
     {
+      "key": "新影探4K",
+      "name": "🐬新影探4K.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E6%96%B0%E5%BD%B1%E6%8E%A24K.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "星河影视",
       "name": "🐬星河影视.py",
       "type": 3,
@@ -370,10 +379,10 @@
       "filterable": 1
     },
     {
-      "key": "红果",
-      "name": "🐬红果.py",
+      "key": "红果4K",
+      "name": "🐬红果4K.py",
       "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E7%BA%A2%E6%9E%9C.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E7%BA%A2%E6%9E%9C4K.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
