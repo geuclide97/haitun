@@ -514,13 +514,33 @@ def bk_playurls(channel_id, live_pid, defn='fhd', retried=False):
     return urls
 
 
+def _pl_headers(url):
+    """清单请求头。bkoutlivecloud 链路实测带 Referer 更容易 403，
+    先不带，失败再回退带 Referer 重试一次。"""
+    h = {'User-Agent': 'qqlive',
+         'Accept': 'application/vnd.apple.mpegurl,application/json,*/*'}
+    if 'livecloud-cdn.ysp.cctv.cn' not in url:
+        h['Referer'] = 'https://live.cctv.cn/'
+    return h
+
+
 def fetch_abs_playlist(url, depth=0):
-    req = urllib.request.Request(url, headers={
-        'User-Agent': 'qqlive', 'Referer': 'https://live.cctv.cn/',
-        'Accept': 'application/vnd.apple.mpegurl,application/json,*/*'})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        text = r.read().decode('utf-8', 'replace')
-        final = r.geturl()
+    try:
+        req = urllib.request.Request(url, headers=_pl_headers(url))
+        with urllib.request.urlopen(req, timeout=20) as r:
+            text = r.read().decode('utf-8', 'replace')
+            final = r.geturl()
+    except urllib.error.HTTPError as e:
+        # 不带 Referer 被 403 时, 带上 Referer 再试一次
+        if e.code == 403 and 'Referer' not in _pl_headers(url):
+            h = dict(_pl_headers(url))
+            h['Referer'] = 'https://live.cctv.cn/'
+            req = urllib.request.Request(url, headers=h)
+            with urllib.request.urlopen(req, timeout=20) as r:
+                text = r.read().decode('utf-8', 'replace')
+                final = r.geturl()
+        else:
+            raise
     if depth < 2:
         lines = text.splitlines()
         for i, ln in enumerate(lines):
@@ -663,7 +683,7 @@ class Channel:
         self.thread = None
         self.last_error = ''
         self.last_ok = 0.0
-        self.mode = 'bk' if slug in FORCE_BK else 'jce'
+        self.mode = 'bk'   # JCE 已失效, 默认直接走 bkliveinfo
         self.bk_urls = []
         self.bk_urls_time = 0.0
         self.bk_playlist = ''
@@ -914,7 +934,56 @@ def _pkey_for_seg(url, pdt='', slug=''):
 
 _SEG_URLS = {}
 _SEG_OWNER = {}      # key -> Channel, 供流水线预热反查
+_SEG_ALT = {}        # key -> [备胎真实地址]  同路径换 host 的备用
+_BK_OK = {}          # key -> ts   已成功预取入内存缓存的 bk 分片(只发这些给播放器)
 _SEG_LOCK = threading.RLock()
+
+
+def _bk_url_variants(url):
+    """同一分片的候选地址: 原地址 + host 互换。
+
+    实测两个 host 返回同一 TOKEN/同一清单, 但分片可达性不一致(一个 403 一个正常),
+    路径(含 <TOKEN> 目录)完全一致, 所以换 host 是最有效的重试维度。
+    """
+    out = [url]
+    if 'bkoutlivecloud-cdn' in url:
+        out.append(url.replace('bkoutlivecloud-cdn', 'outlivecloud-cdn'))
+    elif 'outlivecloud-cdn' in url:
+        out.append(url.replace('outlivecloud-cdn', 'bkoutlivecloud-cdn'))
+    return out
+
+
+def _bk_fetch_variants(url):
+    """依次尝试候选地址 x 两种 UA, 返回 (bytes, 命中的地址); 全失败 (None, None)。"""
+    for cand in _bk_url_variants(url):
+        for ua in ('qqlive', UA):
+            try:
+                conn = urllib.request.urlopen(
+                    urllib.request.Request(cand, headers={'User-Agent': ua}),
+                    timeout=SEG_CONNECT_TIMEOUT)
+                try:
+                    chunks = []
+                    got = 0
+                    over = False
+                    while True:
+                        b = conn.read(65536)
+                        if not b:
+                            break
+                        chunks.append(b)
+                        got += len(b)
+                        if got > CACHE_MAX_SEG:
+                            over = True      # 太大, 丢弃(截断片入缓存会花屏)
+                            break
+                    if chunks and not over:
+                        return b''.join(chunks), cand
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+            except Exception:
+                continue
+    return None, None
 
 # 分片内容内存缓存：key -> bytes。命中则直接吐内存，完全不碰网络。
 _CACHE = OrderedDict()          # LRU: 命中/写入都移到尾部，淘汰从头部拿
@@ -943,6 +1012,7 @@ def _seg_trim():
         for k in list(_SEG_URLS.keys())[:2000]:
             _SEG_URLS.pop(k, None)
             _SEG_OWNER.pop(k, None)
+            _SEG_ALT.pop(k, None)
 
 
 def _cache_get(key):
@@ -1172,14 +1242,64 @@ def _local_url(url, ch=None, pdt=''):
 
 def _rewrite_bk(pl, ch=None):
     """bk 链路的清单是原始文本，逐行把分片地址换成本地地址。
-       bk 清单里没有 pdt，用去 query 地址当稳定键。"""
+       bk 清单里没有 pdt，用去 query 地址当稳定键。
+
+    **只输出已成功预取入内存缓存的分片**(实测: BK 清单靠前的片已过期,
+    且分片令牌近似一次性 —— 播放器从清单开头拉必然 403 -> 本地代理 502)。
+    所以宁可只给 2~3 片"热的", 也不要给一串会 403 的旧片。
+
+    EXTINF 与其后的分片**成对**取用, 否则时长与实际片错位会导致跳播/花屏。
+    """
     if not pl or not SEG_PROXY:
         return pl
-    out = []
-    for line in pl.splitlines():
+    slug = _slug_of_ch(ch)
+    lines = pl.splitlines()
+    # 先切成 (前置注释块, EXTINF, 分片URL) 三元组
+    items = []
+    pend = []
+    for line in lines:
         s = line.strip()
-        out.append(_seg_proxy_url(s, ch) if (s and not s.startswith('#')) else line)
-    return '\n'.join(out) + '\n'
+        if not s:
+            continue
+        if s.startswith('#EXTINF'):
+            items.append([pend, s, ''])
+            pend = []
+        elif s.startswith('#'):
+            if items:
+                items[-1][0].append(line)
+            else:
+                pend.append(line)
+        else:
+            if items and not items[-1][2]:
+                items[-1][2] = s
+            else:
+                items.append([pend, '', s])
+                pend = []
+    hot = []
+    for it in items:
+        u = it[2]
+        if not u:
+            continue
+        k = _pkey_for_seg(u, '', slug)
+        with _SEG_LOCK:
+            is_hot = k in _BK_OK
+        if is_hot:
+            hot.append((it, k))
+    if not hot:
+        # 一片都没就绪 -> 退回全部(交给本地代理换 host 重试兜底)
+        out = []
+        for line in lines:
+            s = line.strip()
+            out.append(_seg_proxy_url(s, ch) if (s and not s.startswith('#')) else line)
+        return '\n'.join(out) + '\n'
+    out = []
+    for it, k in hot:
+        for c in it[0]:
+            out.append(c)
+        if it[1]:
+            out.append(it[1])
+        out.append(_seg_proxy_url(it[2], ch))
+    return '\n'.join(out) + '\n' 
 
 
 def _seg_headers(url=None):
@@ -1192,8 +1312,9 @@ def _seg_headers(url=None):
       (该链路 403 的主因是分片 token 时效极短，Refresh 后几秒即过期)
     """
     h = {'User-Agent': UA}
-    if url and 'bkoutlivecloud' in url:
-        return h                      # bk 链路: 不带 Referer
+    if url and 'livecloud-cdn.ysp.cctv.cn' in url:
+        # bk 链路(bkoutlivecloud / outlivecloud): 不带 Referer
+        return {'User-Agent': 'qqlive'}
     h['Referer'] = 'https://tv.cctv.com/'
     return h
 
@@ -1333,7 +1454,49 @@ def _serve_segment(cs, key):
             # bk 兜底链路分片 403 → 当前源坏了。后台触发一次换源自愈
             # (bk_refresh 会用分片探测跳过坏源)，本次先回 502，播放器重试即可。
             # 节流：10s 内同一频道只触发一次，避免风暴。
-            if url and 'bkoutlivecloud' in url:
+            if url and 'livecloud-cdn.ysp.cctv.cn' in url:
+                with _SEG_LOCK:
+                    alts = list(_SEG_ALT.get(key) or [])
+                for alt in alts:
+                    try:
+                        conn = urllib.request.urlopen(
+                            urllib.request.Request(
+                                alt, headers={'User-Agent': 'qqlive'}),
+                            timeout=SEG_CONNECT_TIMEOUT)
+                        try:
+                            buf2 = []
+                            got2 = 0
+                            while True:
+                                bb = conn.read(65536)
+                                if not bb:
+                                    break
+                                buf2.append(bb)
+                                got2 += len(bb)
+                                if got2 > CACHE_MAX_SEG:
+                                    break
+                            if buf2:
+                                whole2 = b''.join(buf2)
+                                with _SEG_LOCK:
+                                    _SEG_URLS[key] = alt
+                                if len(whole2) <= CACHE_MAX_SEG:
+                                    _cache_put(key, whole2)
+                                head = ('HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n'
+                                        'Content-Length: %d\r\n'
+                                        'Access-Control-Allow-Origin: *\r\n'
+                                        'Cache-Control: max-age=300\r\n'
+                                        'Connection: close\r\n\r\n' % len(whole2))
+                                try:
+                                    cs.sendall(head.encode('latin-1') + whole2)
+                                except Exception:
+                                    pass
+                                return
+                        finally:
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+                    except Exception:
+                        continue
                 try:
                     ch0 = _seg_owner(key)
                     if ch0 is not None and time.time() - getattr(ch0, '_bk_heal_last', 0) > 10:
@@ -1523,25 +1686,43 @@ def jce_refresh(ch):
     return True
 
 
-def _bk_seg_ok(pl):
-    """bk 源可达性探测: 清单里第一个分片真能取到吗(读 64KB 即可)。
+def _bk_prefetch_segments(ch, pl):
+    """BK 清单 -> 预取分片进内存缓存。
 
-    **实测(2026-10-11)**: bkliveinfo 常给出 2 个源, 其中部分源「清单能拉、
-    分片却 403」。旧逻辑"清单能拉就用"会锁死在坏源上(最长 BK_URL_TTL=300s),
-    播放器全程报 bad http status —— 用户报的风云/第一/怀旧剧场就是这种。
+    实测(2026-11-29): BK 分片 URL 近似一次性令牌 —— 同一 URL 第一次取成功,
+    之后再取就是 403; 清单靠前的片(老片)常已过期, 越靠近直播沿越新。
+    所以不该"探测一下通不通"(探测会把片读掉却不缓存, 白白消费令牌),
+    而应: 拿到清单后立刻把窗口里的片各拉一次, 拉到的字节直接进内存缓存 ——
+    播放器随后走本地代理取片时命中缓存, 完全不会再碰源站令牌。
+
+    返回是否至少成功拉回一片。
     """
-    for line in pl.splitlines():
-        s = line.strip()
+    urls = []
+    for ln in pl.splitlines():
+        s = ln.strip()
         if s and not s.startswith('#'):
-            try:
-                r = urllib.request.urlopen(
-                    urllib.request.Request(s, headers=_seg_headers(s)), timeout=8)
-                r.read(65536)
-                r.close()
-                return True
-            except Exception:
-                return False
-    return False
+            urls.append(s)
+    if not urls:
+        return False
+    ok = False
+    for s in list(reversed(urls))[:BK_PREFETCH_MAX]:   # 从最新一片往前拉
+        try:
+            key = _pkey_for_seg(s, '', ch.slug)
+            with _SEG_LOCK:
+                _SEG_URLS[key] = s
+                _SEG_ALT[key] = _bk_url_variants(s)[1:]
+            data, hit = _bk_fetch_variants(s)
+            if data:
+                with _SEG_LOCK:
+                    if hit and hit != s:
+                        _SEG_URLS[key] = hit
+                _cache_put(key, data)
+                with _SEG_LOCK:
+                    _BK_OK[key] = time.time()
+                ok = True
+        except Exception:
+            continue
+    return ok
 
 
 def bk_refresh(ch):
@@ -1551,6 +1732,7 @@ def bk_refresh(ch):
 
 
 BK_FAIL_BACKOFF = 120     # bk 风控失败后的退避秒数(别持续施压接口, 让它更快冷却)
+BK_PREFETCH_MAX = 4       # 每次刷新最多预取几片(清单靠前的片已过期, 只取最新几片)
 
 
 def _bk_refresh_locked(ch):
@@ -1569,9 +1751,9 @@ def _bk_refresh_locked(ch):
                 pl = fetch_abs_playlist(u)
                 if '#EXTM3U' not in pl:
                     continue
-                if not _bk_seg_ok(pl):
-                    # 清单能拉但分片 403 → 坏源, 换下一个(这是"bad http status"的根因)
-                    last_err = 'seg 403 (bad source)'
+                if not _bk_prefetch_segments(ch, pl):
+                    # 清单能拉但整窗分片都取不到 -> 坏源, 换下一个
+                    last_err = 'seg fetch failed (bad source)'
                     _log('%s 源分片不可取, 换下一个' % ch.slug)
                     continue
                 with ch.lock:
@@ -1603,9 +1785,11 @@ def refresh_once(ch):
         else:
             try:
                 ok = jce_refresh(ch)
-            except DeadHostError:
+            except Exception as e:
+                # JCE 时移接口已整体失效(空 m3u8 / 坏域名), 原先只捕获 DeadHostError
+                # -> 永远切不到 bkliveinfo。任何异常都应转 BK, 否则游戏一直报超时。
                 ch.mode = 'bk'
-                _log('%s JCE 坏域名, 切 bkliveinfo' % ch.slug)
+                _log('%s JCE 失效(%s), 切 bkliveinfo' % (ch.slug, e.__class__.__name__))
                 ok = bk_refresh(ch)
         if ok:
             ch.last_ok = time.time()

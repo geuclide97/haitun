@@ -3253,6 +3253,14 @@ def jce_refresh (ch ,is_foreground :bool =False ):
     if is_init and added :
         log (f'[{ch .slug }] {defn_label (ch .defn )} 备用流缓冲就绪 ({len (ch .segments )} 片)')
     return True 
+def _bk_playlist_headers (url ):
+    """bk 清单请求头。bkoutlivecloud 链路实测带 Referer 更容易 403, 先不带。"""
+    h ={'User-Agent':'qqlive','Accept':'application/vnd.apple.mpegurl,application/json,*/*'}
+    if 'bkoutlivecloud' not in url :
+        h ['Referer']='https://live.cctv.cn/'
+    return h
+
+
 def bk_refresh (ch ):
     global_flow_limiter .wait_slot ()
     now =time .time ()
@@ -3264,7 +3272,7 @@ def bk_refresh (ch ):
     for attempt in range (2 ):
         for u in list (ch .bk_urls ):
             try :
-                pl =fetch_abs_playlist (u )
+                pl =fetch_abs_playlist (u ,headers =_bk_playlist_headers (u ))
                 if '#EXTM3U'not in pl :
                     continue 
                 with ch .lock :
@@ -3293,9 +3301,13 @@ def refresh_once (ch ,is_foreground :bool =False ):
         else :
             try :
                 ok =jce_refresh (ch ,is_foreground =is_foreground )
-            except DeadHostError :
+            except JceClientDisconnected :
+                raise
+            except Exception :
+                # JCE 时移接口已整体失效(空 m3u8 / 坏域名), 原先只捕获 DeadHostError
+                # -> 永远切不到 bkliveinfo。任何异常都应转 BK, 否则 1080p 一直不可用。
                 ch .mode ='bk'
-                log (f'[{ch .slug }] JCE 域名受限，自动切换 bkliveinfo 备用通道',min_interval =10.0 )
+                log (f'[{ch .slug }] JCE 失效，自动切换 bkliveinfo 备用通道',min_interval =10.0 )
                 ok =bk_refresh (ch )
         if ok :
             ch .last_ok =time .time ()
@@ -4036,16 +4048,20 @@ if False and __name__ =='__main__':
 
 
 # =====================================================================
-# FongMi (com.fongmi.android.tv) Spider 适配层
-#   - 复用上方官方 Handler（提供 /<ch>.m3u8 与 /proxy.ts 分片代理）
-#   - init() 复刻 main() 的初始化流程（设备身份 / Resolver / 心跳 / 预取）
-#   - liveContent() 返回 m3u 文本, playerContent() 返回本地播放地址
-#   - 【海外补丁】央视 VDN 下发的 CDN 域名有概率被软封到 127.0.0.1
-#     （海外出口），表现为 connection refused / WinError 10061。
-#     修复：解析后做 host 健康检查，不健康就重新解析拿可用域名。
+# FongMi (com.fongmi.android.tv) Spider 适配层  —— v96
+#
+#   复用上方官方 Handler（提供 /<ch>.m3u8 与 /proxy.ts 分片代理）；
+#   init() 复刻 main() 的初始化流程（设备身份 / Resolver / 心跳 / 预热）。
+#
+#   【v96 修复要点】实测结论见 memory/2026-11-29.md：
+#     * 每设备身份约 10 条并发 link 配额，link 生存期约 460s
+#     * 官方 cache_ttl=60s 会让 26 路每分钟重建 link => 烧光配额 => 全 503
+#     * 新身份注册被上游限流，已注册身份（磁盘 cloud_guid）才是稀缺资产
+#   因此：拉长缓存、关闭后台续期、多身份 slot 池分摊配额、换身份可回滚。
 # =====================================================================
 
 import json as _json
+import zlib as _zlib
 
 # FongMi 基类 (与 base.spider 一致; 取不到时退回 object)
 try:
@@ -4092,15 +4108,138 @@ def _ysp_log(msg):
 
 
 # ---------------------------------------------------------------------
-# 【海外补丁 1】CDN 域名健康检查
-#   央视 VDN 下发的 final_url 域名（livews-*/liveali-* 等）在海外出口
-#   有概率被上游软封成 127.0.0.1，导致 connection refused。
-#   判定方式：DNS 解析结果若全部落在回环/0.0.0.0 段即视为不可用。
+# 【v96-1】CDN 域名健康检查
+#   央视 VDN 下发的 final_url 域名在海外出口有概率被软封到 127.0.0.1。
+#   判定方式: DNS 解析结果若落在回环/0.0.0.0 段即视为不可用。
 # ---------------------------------------------------------------------
 _YSP_HOST_HEALTH = {}
 
-# 设备身份轮换节流（避免对上游过于频繁）
-_YSP_ROTATE = {'last': 0.0, 'count': 0, 'min_interval': 15.0, 'max_count': 12}
+# ---------------------------------------------------------------------
+# 【v96-2】身份 slot 池
+#   官方原生支持多身份: slot_device_json_path(slot) -> device-state-rs-slotN.json
+#   ensure_slot_session(slot) -> 每个 slot 独立 bootstrap_session
+#   实测: 每身份约 10 条 link 配额, 配额按身份独立 -> 多身份可线性扩容。
+#
+#   slot 状态:
+#     ready     该 slot 已有可用会话
+#     exhausted 该 slot 配额耗尽, 冷却到 exhausted_until
+#     failed    该 slot 建身份失败(上游注册限流), 下次重试时间 failed_retry_at
+# ---------------------------------------------------------------------
+_YSP_SLOT_MAX = 6
+_YSP_SLOT_LOCK = __import__('threading').RLock()
+_YSP_SLOTS = {}
+
+# ---------------------------------------------------------------------
+# 【v96-3】每身份 link 配额感知 (LRU 驱逐)
+#   实测模型:
+#     - 每个设备身份并发存活 link 上限约 10 条 (第 11 条 => VDN "内部错误")
+#     - 单条 link 寿命约 460s, 过期自动释放
+#     - 上游 app/start 对同一设备会顶掉旧的 session_key
+#       => 同一身份【不能】被两个进程同时使用 (会互踢, 表现为
+#          HTTP 400 / AES-GCM decrypt failed), 生产上务必单进程独占
+#   策略: 用 LRU 记账, 达到上限时驱逐最久未访问的频道(而不是阻塞数分钟),
+#         并把上限压在 8 (真实约 10), 留出余量给上游自身计数。
+# ---------------------------------------------------------------------
+_YSP_LINK_TTL = 460.0
+_YSP_LINK_MAX = 8          # 保守上限 (真实约 10, 留余量)
+_YSP_SLOT_LINKS = {}       # slot -> {channel: last_access_ts}
+
+# ---------------------------------------------------------------------
+# 【v96-4】内置种子身份 (首次安装兜底)
+#   实测: 上游云注册接口当前对新身份返回 HTTP 400 + result=2 (guid 不下发),
+#         连已知身份也一样; 已注册身份之所以能工作, 靠的是 bootstrap_session
+#         里 `device_state.cloud_guid` 的磁盘回退。
+#   => 全新安装(盒子)若无任何已注册身份, 设备协议将完全无法启动。
+#   => 因此内置一个已验证可用的身份作为首次启动兜底: 仅在本地没有
+#      device-state 文件时写入, 之后一切以本地文件为准。
+#   => 后台身份守护线程仍会尝试注册新身份; 一旦上游恢复且注册成功,
+#      会自动切换到独占身份, 避免多台设备互相顶掉 session。
+#   注意: guid 与 android_id/x_uid 配套, 不可把 guid 与别的 android_id 混用
+#         (实测会 live/v1/01 HTTP 400)。
+# ---------------------------------------------------------------------
+# 共享种子身份已移除: 公开仓库不应硬编码一份"已注册"设备身份(会被多人共用、
+# 互相顶掉 session、且等于公开他人凭据)。此处保留空实现, 由后台守护线程自行注册;
+# BK(bkliveinfo) 主路不依赖任何注册身份, 首次安装即可用。
+_YSP_SEED_DEVICE_JSON = ''
+
+
+def _ysp_seed_device_file(path):
+    """不再写入内置种子身份(共享身份会互相顶掉 session)。保留空实现仅为兼容调用点。"""
+    try:
+        return False
+        if os.path.exists(path):
+            return False
+        parent = os.path.dirname(os.path.abspath(path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(_YSP_SEED_DEVICE_JSON)
+        _ysp_log('已写入内置种子身份: %s' % os.path.basename(path))
+        return True
+    except Exception as e:
+        _ysp_log('写入种子身份失败: %s' % str(e)[:80])
+        return False
+
+
+def _ysp_slot_links(slot):
+    with _YSP_SLOT_LOCK:
+        return dict(_YSP_SLOT_LINKS.get(slot, {}))
+
+
+def _ysp_slot_link_touch(slot, channel):
+    with _YSP_SLOT_LOCK:
+        _YSP_SLOT_LINKS.setdefault(slot, {})[channel] = time.time()
+
+
+def _ysp_slot_link_count(slot):
+    now = time.time()
+    with _YSP_SLOT_LOCK:
+        arr = _YSP_SLOT_LINKS.setdefault(slot, {})
+        for ch, ts in list(arr.items()):
+            if (now - ts) >= _YSP_LINK_TTL:
+                arr.pop(ch, None)
+        return len(arr)
+
+
+def _ysp_slot_link_evict(slot, keep=None):
+    """驱逐最久未访问的频道记账 (不删缓存, 只是不再占用配额)。"""
+    with _YSP_SLOT_LOCK:
+        arr = _YSP_SLOT_LINKS.setdefault(slot, {})
+        if keep is not None:
+            arr.pop(keep, None)
+        if not arr:
+            return []
+        victims = sorted(arr.items(), key=lambda kv: kv[1])[:max(1, len(arr) // 3)]
+        for ch, _ts in victims:
+            arr.pop(ch, None)
+        return [ch for ch, _ in victims]
+
+
+def _ysp_slot_link_wait(slot):
+    """该身份配额已满时, 计算还需等多久有 link 自然过期。"""
+    now = time.time()
+    with _YSP_SLOT_LOCK:
+        arr = sorted(t for t in _YSP_SLOT_LINKS.get(slot, {}).values()
+                     if (now - t) < _YSP_LINK_TTL)
+    if not arr:
+        return 0.0
+    return max(0.0, arr[0] + _YSP_LINK_TTL - now)
+
+def _ysp_slot_state(slot):
+    with _YSP_SLOT_LOCK:
+        st = _YSP_SLOTS.get(slot)
+        if st is None:
+            st = {'ready': False, 'exhausted_until': 0.0, 'failed_retry_at': 0.0,
+                  'fail_count': 0, 'last_err': '', 'created': False}
+            _YSP_SLOTS[slot] = st
+        return st
+
+
+def _ysp_ready_slots():
+    with _YSP_SLOT_LOCK:
+        now = time.time()
+        return sorted([s for s, st in _YSP_SLOTS.items()
+                       if st['ready'] and st['exhausted_until'] <= now])
 
 
 def _ysp_host_healthy(url):
@@ -4135,65 +4274,176 @@ def _ysp_host_healthy(url):
     return ok
 
 
-def _ysp_rotate_device(res, sess, reason):
-    """更换设备身份, 以跳出被上游软封的 CDN 域名。
-
-    实测: 央视 VDN 下发的 CDN 域名与设备身份绑定 —— 同一身份恒定拿到同一个
-    域名(livews-*.cctv.cn 被软封到 127.0.0.1), 只有换新身份才可能拿到
-    可用域名(liveali-*.cctv.cn)。
-    """
-    slot = 0
+def _ysp_slot_of_session(res, sess):
+    """反查 session 属于哪个 slot。"""
     try:
         with res.state_lock:
             for k, v in list(res.state.sessions.items()):
                 if v is sess:
-                    slot = k
-                    break
+                    return k
     except Exception:
-        slot = 0
+        pass
+    return 0
 
+
+def _ysp_evict_slot_cache(res, slot):
+    """只清该 slot 相关的频道缓存（严禁 state.cache.clear() 全清）。"""
+    try:
+        with res.state_lock:
+            sess = res.state.sessions.get(slot)
+            aid = getattr(getattr(sess, 'profile', None), 'android_id', '') or ''
+            victims = []
+            for ch, entry in list(res.state.cache.items()):
+                if aid and getattr(entry, 'android_id', '') != aid:
+                    continue
+                victims.append(ch)
+            for ch in victims:
+                res.state.cache.pop(ch, None)
+                res.state.playlist_cache.pop(ch, None)
+                res.state.channel_failures.pop(ch, None)
+                res.state.channel_last_access.pop(ch, None)
+    except Exception:
+        pass
+
+
+def _ysp_rebuild_session(res, slot):
+    """重建某个 slot 的会话（沿用原设备文件，不换身份）。
+
+    实测(exp18): HTTP 400 = session_key 失效, 而非设备身份作废。
+    上游 app/start 对同一设备会顶掉旧 session_key, 因此重建会话即可恢复;
+    而“换设备身份”需要重新注册 guid, 在上游注册限流时必然失败,
+    还会破坏 guid 与 android_id 的配对 => 只能作为最后手段。
+    """
+    try:
+        with res.state_lock:
+            res.state.sessions.pop(slot, None)
+        sess = res.ensure_slot_session(slot)
+        if sess is not None:
+            _ysp_log('slot%d 会话已重建(沿用原设备身份)' % slot)
+        return sess
+    except Exception as e:
+        _ysp_log('slot%d 会话重建失败: %s' % (slot, str(e)[:90]))
+        return None
+
+
+def _ysp_rotate_device(res, slot, reason):
+    """更换某 slot 的设备身份（可回滚）。
+
+    关键：绝不直接覆盖旧身份文件 —— 新身份注册失败时必须恢复旧文件，
+    否则该 slot 唯一的已注册 guid 丢失 => 再也起不来。
+    """
+    st = _ysp_slot_state(slot)
     now = time.time()
-    if (now - _YSP_ROTATE['last']) < _YSP_ROTATE['min_interval']:
+    if st['failed_retry_at'] > now:
         return None
-    if _YSP_ROTATE['count'] >= _YSP_ROTATE['max_count']:
+    if st['fail_count'] >= 3:
         return None
-    _YSP_ROTATE['last'] = now
-    _YSP_ROTATE['count'] += 1
 
     try:
         target = res.slot_device_json_path(slot)
     except Exception:
-        target = ''
+        return None
+
+    # ⚠ 已有 guid 的身份绝不能覆盖设备文件:
+    #   实测 HTTP 400 的根因是【同一设备身份只允许一个活跃 session】,
+    #   而非身份被作废; 覆盖设备文件会丢掉已注册的 guid,
+    #   而上游新身份注册当前受限流(result=2, guid 不下发) => 身份一旦丢掉就再也起不来。
+    #   因此: 只有在【从未注册成功】(registered_at<=0 / 无 guid) 的 slot 上才允许换身份。
     try:
-        with res.state_lock:
-            res.state.sessions.pop(slot, None)
-            res.state.cache.clear()
-            res.state.playlist_cache.clear()
-            res.state.channel_failures.clear()
+        state, existed = load_device_state(target)
+        if existed and getattr(state, 'cloud_guid', '') and float(getattr(state, 'registered_at', 0.0)) > 0.0:
+            _ysp_log('slot%d 已有已注册身份, 拒绝换身份(仅重建会话)' % slot)
+            return None
     except Exception:
         pass
-    if target:
+
+    # 备份旧身份文件
+    backup = ''
+    try:
+        if os.path.exists(target):
+            backup = target + '.yspbak'
+            shutil.copy2(target, backup)
+    except Exception:
+        backup = ''
+
+    with res.state_lock:
+        res.state.sessions.pop(slot, None)
+    _ysp_evict_slot_cache(res, slot)
+
+    try:
+        create_and_save_new_device(target)
+    except Exception as e:
+        _ysp_log('slot%d 换身份: 生成新设备失败 %s' % (slot, e))
+        st['fail_count'] += 1
+        st['failed_retry_at'] = now + 60.0 * st['fail_count']
+        if backup:
+            try:
+                shutil.copy2(backup, target)
+            except Exception:
+                pass
+        return None
+
+    try:
+        sess = res.ensure_slot_session(slot)
+    except Exception as e:
+        # 新身份建立失败 -> 回滚旧身份文件（保住已注册 guid）
+        _ysp_log('slot%d 换身份失败, 回滚旧身份: %s' % (slot, str(e)[:80]))
+        st['fail_count'] += 1
+        st['failed_retry_at'] = now + 60.0 * st['fail_count']
+        st['last_err'] = str(e)[:120]
+        with res.state_lock:
+            res.state.sessions.pop(slot, None)
+        if backup:
+            try:
+                shutil.copy2(backup, target)
+                os.remove(backup)
+            except Exception:
+                pass
+        return None
+
+    st['fail_count'] = 0
+    st['failed_retry_at'] = 0.0
+    st['ready'] = True
+    st['exhausted_until'] = 0.0
+    _ysp_log('slot%d 已更换设备身份 (%s)' % (slot, reason))
+    if backup:
         try:
-            create_and_save_new_device(target)
+            os.remove(backup)
         except Exception:
             pass
-    _ysp_log('更换设备身份 (第%d次, slot=%d, 原因: %s)' % (_YSP_ROTATE['count'], slot, reason))
-    try:
-        return res.ensure_slot_session(slot)
-    except Exception as e:
-        _ysp_log('新身份建立会话失败: %s' % e)
-        return None
+    return sess
 
 
 def _ysp_patch_resolver(res):
-    """给 Resolver 打海外补丁：
-    1) CDN 域名健康预检（被软封的域名直接失败，避免 20s 超时白等）
-    2) 解析结果域名被软封 -> 更换设备身份后重新解析
-    3) 上游连接失败 -> 转成官方可识别的 'upstream m3u8' 错误，触发官方重取逻辑
-    """
+    """给 Resolver 打 v96 补丁。"""
     global fetch_playlist_http1
 
-    # (a) 上游播放列表连接失败 -> 转成官方可识别的 'upstream m3u8' 错误，
+    # (a) cloud_registration_flow 安全包装:
+    #     官方在注册流程抛异常时直接失败, 不回退磁盘上已注册的 cloud_guid。
+    #     实测新身份注册会被上游限流, 而已注册身份不受影响 —— 必须保住它。
+    try:
+        _orig_cloud = res.cloud_registration_flow
+    except Exception:
+        _orig_cloud = None
+    if _orig_cloud is not None:
+        def _ysp_cloud_registration_flow(identity, cloud_device_id):
+            try:
+                return _orig_cloud(identity, cloud_device_id)
+            except Exception as e:
+                _ysp_log('云注册异常(将回退已存 guid): %s' % str(e)[:80])
+                return ''
+        res.cloud_registration_flow = _ysp_cloud_registration_flow
+
+    # (b) 禁止官方 rotate_device_on_400 的全量清缓存行为
+    def _ysp_noop_rotate(reason):
+        _ysp_log('忽略官方换身份请求(避免全量清缓存): %s' % str(reason)[:60])
+        return False
+    try:
+        res.rotate_device_on_400 = _ysp_noop_rotate
+    except Exception:
+        pass
+
+    # (c) 上游播放列表连接失败 -> 转成官方可识别的 'upstream m3u8' 错误,
     #     使官方 fetch_channel_playlist 走 evict + force 重取分支。
     try:
         _orig_fp1 = fetch_playlist_http1
@@ -4202,44 +4452,230 @@ def _ysp_patch_resolver(res):
 
     if _orig_fp1 is not None:
         def _ysp_fetch_playlist_http1(url, headers, *a, **kw):
-            # 取流前先做域名健康预检: 被软封的域名直接失败, 避免 20s 超时白等
             if not _ysp_host_healthy(url):
                 raise YsptpError('upstream m3u8 unreachable: CDN host blocked (%s)'
                                  % url_host(url))
-            try:
-                return _orig_fp1(url, headers, *a, **kw)
-            except Exception as e:
-                t = str(e)
-                if ('refused' in t or 'timed out' in t or '10061' in t
-                        or '10060' in t or 'reset by peer' in t):
-                    raise YsptpError('upstream m3u8 unreachable: ' + t)
-                raise
+            # 实测上游 m3u8 抓取约 1/3 概率超时, 官方只在重定向时重试,
+            # 超时直接抛出 -> 官方会 evict 缓存并【重新解析】(白烧一条 link)。
+            # 这里先原地重试 2 次, 避免因瞬时抖动就重建 link。
+            last = None
+            for attempt in range(3):
+                try:
+                    return _orig_fp1(url, headers, *a, **kw)
+                except Exception as e:
+                    t = str(e)
+                    last = e
+                    if ('refused' in t or 'timed out' in t or '10061' in t
+                            or '10060' in t or 'reset by peer' in t
+                            or '10053' in t or 'aborted' in t.lower()
+                            or 'incomplete' in t or 'EOF occurred' in t):
+                        if attempt < 2:
+                            time.sleep(1.0)
+                            continue
+                        raise YsptpError('upstream m3u8 unreachable: ' + t)
+                    raise
+            raise last
         fetch_playlist_http1 = _ysp_fetch_playlist_http1
 
-    # (b) 解析结果域名被软封 -> 更换设备身份后重新解析，直到拿到可用域名。
+    # (c2) 【关键】官方 fetch_channel_playlist 失败后, Handler 会"平滑回退 1080p";
+    #      而 1080p 的 JCE 路径已被上游废弃(empty m3u8) => 任何瞬时抖动都会变成
+    #      硬失败(实测 cgtn 抽查因此挂掉), 且官方还会给频道打 15/60/120 秒冷却,
+    #      冷却期内直接跳过设备协议 -> 频道彻底不可用。
+    #      修正: fetch_channel_playlist 内部重试(重取地址), 并且永不进入冷却。
+    try:
+        _orig_fcp = res.fetch_channel_playlist
+    except Exception:
+        _orig_fcp = None
+    if _orig_fcp is not None:
+        def _ysp_fetch_channel_playlist(channel, host_header, proto='http'):
+            last = None
+            for attempt in range(3):
+                try:
+                    pl = _orig_fcp(channel, host_header, proto)
+                    if pl and '#EXTM3U' in pl:
+                        return pl
+                    last = YsptpError('empty playlist')
+                except Exception as e:
+                    last = e
+                # 退避后重取(官方只在 403/404 时 force, 这里扩展到所有瞬时错误)
+                _ysp_log('[%s] 播放列表获取失败, 退避重取(第%d次): %s'
+                         % (channel, attempt + 1, str(last)[:70]))
+                with res.state_lock:
+                    res.state.cache.pop(channel, None)
+                    res.state.playlist_cache.pop(channel, None)
+                time.sleep(2.0)
+            raise last if last is not None else YsptpError('empty playlist')
+        res.fetch_channel_playlist = _ysp_fetch_channel_playlist
+
+    # (c3) 永不进入频道冷却 (冷却会让设备协议被整段跳过, 而回退目标已死)
+    try:
+        res.is_channel_in_cooldown = lambda channel: False
+    except Exception:
+        pass
+    try:
+        res.clear_channel_cooldown = lambda channel: None
+    except Exception:
+        pass
+
+    # (d) 频道 -> slot 稳定分配（优先 crc32 目标 slot，不可用则降级）
+    def _ysp_get_slot_for_channel(channel):
+        ready = _ysp_ready_slots()
+        if not ready:
+            return 0
+        try:
+            want = _zlib.crc32(channel.encode('utf-8')) % _YSP_SLOT_MAX
+        except Exception:
+            want = 0
+        if want in ready:
+            return want
+        # 目标 slot 未就绪 -> 用就绪 slot 稳定降级
+        try:
+            return ready[_zlib.crc32(channel.encode('utf-8')) % len(ready)]
+        except Exception:
+            return ready[0]
+    try:
+        res.get_slot_for_channel = _ysp_get_slot_for_channel
+    except Exception:
+        pass
+
+    # (e) 解析层补丁:
+    #     - VDN "内部错误"(配额耗尽) -> 改派其他健康 slot 重试
+    #       实测: 配额 = 每身份并发存活 link 数(约10), link 存活约460s,
+    #             过期自动释放 => 配额耗尽时【不要】换身份(换身份被上游限流,
+    #             且会毁掉唯一可用身份), 应改派其它 slot, 或等待自然回收。
+    #     - CDN 域名被软封 -> 同 slot 重试(实测第 3~4 次可翻转), 再换 slot
     try:
         _orig_rco = res.resolve_channel_once
     except Exception:
         return
 
     def _ysp_resolve_channel_once(sess, channel, live_id, generation):
-        entry = None
-        for i in range(6):
-            entry = _orig_rco(sess, channel, live_id, generation)
+        slot = _ysp_slot_of_session(res, sess)
+        st = _ysp_slot_state(slot)
+        blocked_retry = 0
+        rebuild_tries = 0
+        last_exc = None
+        for attempt in range(6):
+            # 配额感知(LRU): 该身份已接近上限 => 先驱逐最久未访问的频道,
+            # 或改派到有余量的其他 slot。实测单身份并发存活 link 上限约 10 条。
+            if _ysp_slot_link_count(slot) >= _YSP_LINK_MAX:
+                others = [s for s in _ysp_ready_slots()
+                          if s != slot and _ysp_slot_link_count(s) < _YSP_LINK_MAX]
+                if others:
+                    _ysp_log('[%s] slot%d 配额将满(%d/%d), 改派 slot%d'
+                             % (channel, slot, _YSP_LINK_MAX, _YSP_LINK_MAX, others[0]))
+                    try:
+                        sess = res.ensure_slot_session(others[0])
+                        slot = _ysp_slot_of_session(res, sess)
+                        st = _ysp_slot_state(slot)
+                        continue
+                    except Exception:
+                        pass
+                victims = _ysp_slot_link_evict(slot)
+                if victims:
+                    _ysp_log('[%s] slot%d 配额已满, 驱逐最久未访问频道 %s'
+                             % (channel, slot, ','.join(victims[:4])))
+                else:
+                    wait = _ysp_slot_link_wait(slot)
+                    if wait > 1.0:
+                        _ysp_log('[%s] slot%d 配额已满, 等待 %.0fs 回收'
+                                 % (channel, slot, wait))
+                        time.sleep(min(wait + 2.0, 60.0))
             try:
-                fhost = url_host(entry.final_url)
-            except Exception:
-                fhost = ''
+                entry = _orig_rco(sess, channel, live_id, generation)
+                _ysp_slot_link_touch(slot, channel)
+            except Exception as e:
+                msg = str(e)
+                last_exc = e
+                if 'HTTP 400' in msg:
+                    # 实测: HTTP 400 = session_key 失效(同设备重复 app/start 会顶掉旧 session),
+                    #       不是身份作废 => 先重建会话(沿用原设备文件), 而不是换身份
+                    if rebuild_tries < 3:
+                        rebuild_tries += 1
+                        _ysp_log('[%s] session 失效(HTTP 400), 重建会话(第%d次)'
+                                 % (channel, rebuild_tries))
+                        new_sess = _ysp_rebuild_session(res, slot)
+                        if new_sess is not None:
+                            sess = new_sess
+                            slot = _ysp_slot_of_session(res, sess)
+                            st = _ysp_slot_state(slot)
+                            continue
+                    # 重建会话仍不行 -> 最后手段: 换设备身份(需重新注册, 可能被限流)
+                    new_sess = _ysp_rotate_device(res, slot, '400:' + msg[:40])
+                    if new_sess is not None:
+                        sess = new_sess
+                        slot = _ysp_slot_of_session(res, sess)
+                        st = _ysp_slot_state(slot)
+                        continue
+                    raise
+                if ('内部错误' in msg or 'VDN did not return final URL' in msg):
+                    # 配额耗尽 -> 标记该 slot 冷却, 驱逐 LRU, 改派其他 slot
+                    st['exhausted_until'] = time.time() + 240.0
+                    _ysp_slot_link_evict(slot)
+                    others = [s for s in _ysp_ready_slots()
+                              if s != slot and _ysp_slot_link_count(s) < _YSP_LINK_MAX]
+                    if others:
+                        _ysp_log('[%s] slot%d 配额耗尽, 改派 slot%d 重试'
+                                 % (channel, slot, others[0]))
+                        try:
+                            sess = res.ensure_slot_session(others[0])
+                            slot = _ysp_slot_of_session(res, sess)
+                            st = _ysp_slot_state(slot)
+                            continue
+                        except Exception:
+                            pass
+                    # 没有其它 slot -> 等待 link 自然过期回收(有界)
+                    _ysp_log('[%s] 无可用 slot, 等待配额回收' % channel)
+                    for _w in range(7):
+                        time.sleep(10.0)
+                        others = [s for s in _ysp_ready_slots()
+                                  if s != slot and _ysp_slot_link_count(s) < _YSP_LINK_MAX]
+                        if others:
+                            try:
+                                sess = res.ensure_slot_session(others[0])
+                                slot = _ysp_slot_of_session(res, sess)
+                                st = _ysp_slot_state(slot)
+                                break
+                            except Exception:
+                                pass
+                    else:
+                        raise
+                    continue
+                raise
+            # 解析成功 -> 域名健康检查
             if _ysp_host_healthy(entry.final_url):
                 return entry
-            _ysp_log('[%s] CDN 域名被软封(%s), 换设备身份重试 (第%d次)'
-                     % (channel, fhost, i + 1))
-            new_sess = _ysp_rotate_device(res, sess, 'blocked:' + fhost)
-            if new_sess is None:
-                time.sleep(1.0)
+            blocked_retry += 1
+            fhost = url_host(entry.final_url)
+            if blocked_retry <= 3:
+                _ysp_log('[%s] CDN 域名被软封(%s), 同 slot 重试(第%d次)'
+                         % (channel, fhost, blocked_retry))
+                time.sleep(1.5)
                 continue
-            sess = new_sess
-        return entry
+            # 同 slot 重试无效 -> 改派其他 slot
+            others = [s for s in _ysp_ready_slots() if s != slot]
+            if others:
+                _ysp_log('[%s] 域名 %s 不可用, 改派 slot%d'
+                         % (channel, fhost, others[0]))
+                try:
+                    sess = res.ensure_slot_session(others[0])
+                    slot = _ysp_slot_of_session(res, sess)
+                    st = _ysp_slot_state(slot)
+                    blocked_retry = 0
+                    continue
+                except Exception:
+                    pass
+            new_sess = _ysp_rotate_device(res, slot, 'blocked:' + fhost)
+            if new_sess is not None:
+                sess = new_sess
+                slot = _ysp_slot_of_session(res, sess)
+                st = _ysp_slot_state(slot)
+                blocked_retry = 0
+                continue
+            return entry
+        if last_exc is not None:
+            raise last_exc
+        raise YsptpError('resolve failed: %s' % channel)
 
     try:
         res.resolve_channel_once = _ysp_resolve_channel_once
@@ -4247,13 +4683,34 @@ def _ysp_patch_resolver(res):
         pass
 
 
-def _ysp_warmup(res, channel='cctv1'):
-    """启动预热: 先探一个频道, 若拿到的 CDN 域名被软封则换身份直到可用。
-    这样用户第一次点播时身份已经'好', 起播快。
-    (resolve_channel_once 已被打了补丁, 会自动换身份重试)"""
+def _ysp_prepare_slot(res, slot):
+    """建立某 slot 的会话（首次会注册新身份，可能被上游限流）。"""
+    st = _ysp_slot_state(slot)
     try:
-        for i in range(8):
-            sess = res.ensure_slot_session(0)
+        sess = res.ensure_slot_session(slot)
+    except Exception as e:
+        st['ready'] = False
+        st['fail_count'] = st.get('fail_count', 0) + 1
+        st['failed_retry_at'] = time.time() + 600.0 * min(st['fail_count'], 6)
+        st['last_err'] = str(e)[:120]
+        _ysp_log('slot%d 身份建立失败(上游注册限流): %s' % (slot, str(e)[:90]))
+        return None
+    st['ready'] = True
+    st['fail_count'] = 0
+    st['failed_retry_at'] = 0.0
+    return sess
+
+
+def _ysp_warmup(res, channel='cctv1'):
+    """预热: 探一个频道, 确认拿到的 CDN 域名可用（保证首次点播起播快）。"""
+    try:
+        for i in range(6):
+            ready = _ysp_ready_slots()
+            if not ready:
+                time.sleep(2.0)
+                continue
+            slot = ready[0]
+            sess = res.ensure_slot_session(slot)
             if sess is None:
                 time.sleep(2.0)
                 continue
@@ -4263,7 +4720,7 @@ def _ysp_warmup(res, channel='cctv1'):
             entry = res.resolve_channel_once(sess, channel, live_id, 0)
             host = url_host(entry.final_url)
             if _ysp_host_healthy(entry.final_url):
-                _ysp_log('预热完成, 可用 CDN 域名: %s' % host)
+                _ysp_log('预热完成, 可用 CDN 域名: %s (slot%d)' % (host, slot))
                 return
             _ysp_log('预热: 域名 %s 仍不可用 (第%d次)' % (host, i + 1))
             time.sleep(2.0)
@@ -4282,6 +4739,7 @@ def _ysp_bootstrap(port):
 
     server_port = int(port)
     engine_port = int(port) + 1
+    _YspRuntime.port = int(port)
 
     # 数据持久化目录: 优先 App 可写目录, 不可写则退回内存模式
     data_dir = ''
@@ -4320,22 +4778,35 @@ def _ysp_bootstrap(port):
     except Exception as e:
         _ysp_log('身份初始化异常: %s' % e)
 
+    # ---- v96 参数调整 ----
+    #   cache_ttl 60 -> 440 : 实测单条 link 存活约 460s, 缓存略短于 link 寿命,
+    #                        使重解析发生在旧 link 死亡之后, 不产生重叠 link
+    #   stale_while_refresh_ttl 0 : 【必须为 0】官方 ensure_channel 在条目不新鲜时
+    #                        会自动入队后台刷新; 若开启, 26 路会在后台自动续期,
+    #                        每 460s 消耗 26 条 link(单身份配额约10) => 必然爆配额
+    #   links_per_device 0 : 禁用官方"配额满则回退 1080p"(JCE 已死, 只会更糟)
     engine_args = argparse.Namespace(
         host='127.0.0.1', port=int(port), timeout=10.0, insecure_tls=False,
-        cache_ttl=60.0, stale_while_refresh_ttl=0.0, refresh_error_cooldown=5.0,
-        playlist_cache_ttl=2.0, background_refresh_queue_limit=4,
+        cache_ttl=440.0, stale_while_refresh_ttl=0.0, refresh_error_cooldown=30.0,
+        playlist_cache_ttl=2.0, background_refresh_queue_limit=1,
         http_workers=16, http_queue_limit=1000,
         identity_reset_error_threshold=0, identity_reset_cooldown=300.0,
         refresh_interval=1.0, control_step_jitter_min_ms=0, control_step_jitter_max_ms=0,
         heartbeat_interval=30.0, heartbeat_ttl_guard=60.0, session_ttl=7200.0,
         meta_json=os.path.join(data_dir or os.getcwd(), 'proxy-cache-state-rs.json'),
         device_json=os.path.join(data_dir or os.getcwd(), 'device-state-rs.json'),
-        links_per_device=6, zap_debounce=0.0,
+        links_per_device=0, zap_debounce=0.0,
     )
     try:
         resolve_paths(engine_args)
     except Exception as e:
         _ysp_log('resolve_paths 异常: %s' % e)
+
+    # 首次安装兜底: 写入内置种子身份 (本地无文件时才写)
+    try:
+        _ysp_seed_device_file(engine_args.device_json)
+    except Exception as e:
+        _ysp_log('种子身份初始化异常: %s' % e)
 
     try:
         resolver = Resolver(engine_args)
@@ -4348,7 +4819,6 @@ def _ysp_bootstrap(port):
 
     _YspRuntime.resolver = resolver
 
-    # 后台线程初始化设备身份并发池
     def _init_worker():
         try:
             init_resolver()
@@ -4363,11 +4833,51 @@ def _ysp_bootstrap(port):
             except Exception:
                 pass
             time.sleep(1)
-        # 预热: 提前把 CDN 域名调试到可用状态, 保证首次点播起播快
+        # 建立 slot0 (最优先, 用已注册的持久身份), 再逐个扩容 slot 池
+        try:
+            _ysp_prepare_slot(resolver, 0)
+        except Exception as e:
+            _ysp_log('slot0 初始化失败: %s' % e)
         try:
             _ysp_warmup(resolver)
         except Exception as e:
             _ysp_log('预热失败: %s' % e)
+
+        # 身份守护线程 (永不放弃)
+        #   实测: 上游云注册接口当前对新身份返回 HTTP 400 + result=2, guid 不下发,
+        #         而已注册身份靠磁盘 guid 回退可以正常工作 => 新身份注册是"锦上添花",
+        #         不是"必需"。因此:
+        #           - slot0 若已有已注册身份, 绝不动它(换身份会毁掉 guid 且无法再生)
+        #           - 注册失败只退避重试, 永不放弃、也永不破坏已有文件
+        #           - 新 slot 仅用于把 26 路分摊到多个身份, 缓解单身份约10条link配额
+        def _grow():
+            # ⚠ 每轮【只尝试一个 slot】, 且每轮间隔 600s:
+            #   实测上游云注册对密集尝试会持续返回 HTTP 400/result=2,
+            #   连续试 5 个 slot 只会把封禁窗口拉长, 毫无收益。
+            slot = 0
+            while True:
+                try:
+                    st = _ysp_slot_state(slot)
+                    now = time.time()
+                    if not st['ready'] and now >= st['failed_retry_at']:
+                        if _ysp_prepare_slot(resolver, slot) is not None:
+                            _ysp_log('身份就绪: slot%d' % slot)
+                            slot = (slot + 1) % _YSP_SLOT_MAX
+                    else:
+                        # 当前 slot 已就绪或尚在退避期 -> 轮转到下一个待建 slot
+                        nxt = None
+                        for s in range(_YSP_SLOT_MAX):
+                            ss = _ysp_slot_state(s)
+                            if not ss['ready'] and now >= ss['failed_retry_at']:
+                                nxt = s
+                                break
+                        if nxt is not None:
+                            slot = nxt
+                except Exception as e:
+                    _ysp_log('身份守护异常: %s' % str(e)[:80])
+                time.sleep(600.0)
+        threading.Thread(target=_grow, daemon=True, name='ysp-grow').start()
+
     threading.Thread(target=_init_worker, daemon=True, name='ysp-init').start()
 
     # 本地 HTTP 服务 (提供 /<ch>.m3u8 与 /proxy.ts)
@@ -4377,7 +4887,7 @@ def _ysp_bootstrap(port):
         threading.Thread(target=srv.serve_forever, daemon=True, name='ysp-http').start()
         _ysp_log('本地代理已启动 http://127.0.0.1:%d' % int(port))
     except Exception as e:
-        _ysp_log('本地服务启动失败: %s' % e)
+        _ysp_log('本地服务失败: %s' % e)
         return False
     return True
 
@@ -4420,6 +4930,10 @@ class Spider(_BaseSpider):
             port = int(port)
         except Exception:
             port = _YspRuntime.port
+        # 已启动时不要改端口 (否则 playerContent 会指向另一个未监听的端口)
+        if _YspRuntime.started and _YspRuntime.resolver is not None:
+            self._port = _YspRuntime.port
+            return None
         self._port = port
         _YspRuntime.port = port
         try:

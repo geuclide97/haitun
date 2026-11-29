@@ -492,10 +492,28 @@
     {
       "name": "央视频直播",
       "playerType": 1,
-      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/live/ysp-v95.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/live/ysp-fongmi.py",
       "url": "ysp://all",
       "ext": {
         "port": 8899,
+        "live": "m3u",
+        "logo": "local",
+        "logo_prefetch": false,
+        "defn": "fhd",
+        "proxy": true,
+        "seg_rate": 250,
+        "prefetch": true
+      },
+      "referer": "https://tv.cctv.com/",
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    },
+    {
+      "name": "央视频直播·4K",
+      "playerType": 1,
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/live/ysp-v95.py",
+      "url": "ysp://all",
+      "ext": {
+        "port": 8900,
         "live": "m3u",
         "logo": "local",
         "logo_prefetch": false,
