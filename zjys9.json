@@ -388,6 +388,15 @@
       "filterable": 1
     },
     {
+      "key": "稀饭聚合",
+      "name": "🐬稀饭聚合.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E7%A8%80%E9%A5%AD%E8%81%9A%E5%90%88.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "红果4K",
       "name": "🐬红果4K.py",
       "type": 3,
