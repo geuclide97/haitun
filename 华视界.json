@@ -9,5 +9,13 @@
       "quickSearch": 1,
       "filterable": 0
     }
+  ],
+  "lives": [
+    {
+      "name": "华视界直播",
+      "playerType": 1,
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/live/%E5%8D%8E%E8%A7%86%E7%95%8C%E7%9B%B4%E6%92%AD.py",
+      "url": "hsj://all"
+    }
   ]
 }
