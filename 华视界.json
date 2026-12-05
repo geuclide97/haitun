@@ -1,0 +1,13 @@
+{
+  "sites": [
+    {
+      "key": "华视界",
+      "name": "华视界",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E5%8D%8E%E8%A7%86%E7%95%8C.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0
+    }
+  ]
+}
