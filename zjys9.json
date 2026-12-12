@@ -388,6 +388,15 @@
       "filterable": 1
     },
     {
+      "key": "看客4.0",
+      "name": "🐬看客4.0.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E7%9C%8B%E5%AE%A24.0.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "稀饭聚合",
       "name": "🐬稀饭聚合.py",
       "type": 3,
