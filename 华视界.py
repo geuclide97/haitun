@@ -13,6 +13,7 @@
 """
 
 import json
+import re
 
 import sys
 
@@ -154,7 +155,6 @@ class Spider(Spider):
             vod['vod_area'] = info.get('vod_area') or ''
             vod['vod_actor'] = info.get('vod_actor') or ''
             vod['vod_director'] = info.get('vod_director') or ''
-            import re
             vod['vod_content'] = re.sub(r'<[^>]+>', '', info.get('vod_content') or '').strip()
 
             froms = []
@@ -162,12 +162,15 @@ class Spider(Spider):
             for ln in (info.get('vod_play_list') or []):
                 note = ln.get('note') or (ln.get('player_info') or {}).get('show') \
                        or ln.get('from') or '线路'
+                sid = ln.get('sid') or 0
                 eps = []
-                for ep in (ln.get('urls') or []):
-                    name = ep.get('name') or ''
-                    url = ep.get('url') or ''
-                    if url:
-                        eps.append("%s$%s" % (name, url))
+                urls = ln.get('urls') or []
+                for idx, ep in enumerate(urls):
+                    name = ep.get('name') or ('第%d集' % (idx + 1))
+                    nid = idx + 1
+                    # 详情接口已不再返回 m3u8，改为延迟解析：
+                    # token 形如 vid|sid|nid，播放时再请求播放页拿 contentUrl
+                    eps.append("%s$%s|%s|%s" % (name, vid, sid, nid))
                 if eps:
                     froms.append(note)
                     lines_urls.append("#".join(eps))
@@ -182,10 +185,28 @@ class Spider(Spider):
     # ---------------- 播放 ----------------
     def playerContent(self, flag, id, vipFlags):
         try:
-            # id 格式: 集名$m3u8地址
-            url = str(id).split('$', 1)[-1]
-            if url:
-                return {'parse': 0, 'url': url, 'header': self.headers}
+            token = str(id).split('$', 1)[-1]
+            # 延迟解析：token 形如 vid|sid|nid，请求播放页 HTML 里的 ld+json contentUrl
+            if '|' in token:
+                parts = token.split('|')
+                if len(parts) >= 3:
+                    vid, sid, nid = parts[0], parts[1], parts[2]
+                    play_url = "%s/index.php/vod/play/id/%s/sid/%s/nid/%s.html" % (
+                        self.host, vid, sid, nid)
+                    headers = dict(self.headers)
+                    # 播放页是 HTML 页面，Accept 必须用 text/html，
+                    # 否则（application/json）站点会返回不含 contentUrl 的页面
+                    headers['Accept'] = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+                    headers['Referer'] = "%s/index.php/vod/detail/id/%s.html" % (self.host, vid)
+                    r = self.fetch(play_url, headers=headers)
+                    m = re.search(r'"contentUrl":"([^"]+)"', r.text)
+                    if m:
+                        out_headers = dict(self.headers)
+                        out_headers['Accept'] = '*/*'
+                        return {'parse': 0, 'url': m.group(1), 'header': out_headers}
+            # 兼容旧格式：直接给 m3u8 地址
+            if token.startswith('http'):
+                return {'parse': 0, 'url': token, 'header': self.headers}
             return {'parse': 0, 'url': '', 'header': self.headers}
         except Exception:
             return {'parse': 0, 'url': '', 'header': self.headers}
