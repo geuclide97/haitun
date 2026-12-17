@@ -101,17 +101,18 @@ class Spider(Spider):
         vods = []
         for it in rows:
             vod_en = it.get('vod_en') or ''
-            # 只保留有 VIP 线路的片（vod_en 以 xpg 开头）；
-            # 无 VIP 的片走已失效 CDN，直接过滤掉
-            if not vod_en.startswith('xpg'):
-                continue
             vods.append({
                 'vod_id': str(it.get('vod_id') or it.get('id') or ''),
                 'vod_name': it.get('vod_name') or it.get('name') or '',
                 'vod_pic': self._pic(it.get('vod_pic') or it.get('pic') or ''),
                 'vod_remarks': it.get('vod_remarks') or it.get('state') or '',
                 'vod_year': str(it.get('vod_year') or it.get('year') or ''),
+                '_vip': 1 if vod_en.startswith('xpg') else 0,
             })
+        # 有 VIP 线路的排前面（稳定排序，其余保持原顺序）
+        vods.sort(key=lambda v: 0 if v.get('_vip') else 1)
+        for v in vods:
+            v.pop('_vip', None)
         return vods
 
     def categoryContent(self, tid, pg, filter, extend):
