@@ -2,14 +2,20 @@
 """
 华视界 (huashijie.tv) TVBox Python 爬虫
 ----------------------------------------
-从「华视界影视」安卓客户端 + 站点前端还原出的接口，不需要签名 / token / Referer：
+站点接口还原（无需签名/token）：
 
-  1. 搜索   GET /api.php/v2.vod/androidsearch10086?wd=<关键词>&page=<页码>
+  1. 搜索   GET /api.php/v2.vod/androidsearch10086?wd=&page=
   2. 列表   GET /api.php/vod/get_list?limit=&offset=&type_id=&orderby=
-  3. 详情   GET /api.php/vod/get_detail?vod_id=<id>     （含全部分集 m3u8 地址）
-  4. 标签   GET /api.php/vod/get_class?type_id_1=<一级分类id>
+  3. 详情   GET /api.php/vod/get_detail?vod_id=   （线路 from/sid，m3u8 需延迟解析）
+  4. 播放   GET /index.php/vod/play/id/{vid}/sid/{sid}/nid/{nid}.html
+            → HTML 里 <script type="application/ld+json"> 的 contentUrl
 
-详情里的 vod_play_list 直接给出每集 m3u8 地址，播放无需二次解析。
+分类严格对齐网页首页（home-unified）：
+  一级 6 个：电影/连续剧/综艺/动漫/短剧/纪录片；二级子分类见 self.types。
+
+关键：连续剧/动漫/综艺（正片）有 VIP 线路（vod_en 以 xpg 开头，from=xpgm3u8 / xpgm3u8_4k），
+短剧/纪录片/部分电影无 VIP（vod_en 为拼音）。
+首页推荐位 = get_list?level=9（返回 VIP 正片，即网页首页「推荐」区）。
 """
 
 import json
@@ -31,15 +37,23 @@ class Spider(Spider):
             'Accept': 'application/json, text/plain, */*',
             'Accept-Language': 'zh-CN,zh;q=0.9',
         }
-        # 一级分类 id -> 名称（id 直接喂给 get_list 的 type_id）
-        # 严格对齐网页 /index.php/vod/type/id/N.html 的分类导航
+        # 一级分类 id -> {名称, 二级子分类 {id: 名称}}，严格对齐网页首页分类区块
         self.types = {
-            "1": "电影", "2": "连续剧", "3": "综艺", "4": "动漫", "37": "短剧", "38": "纪录片",
-            "6": "动作片", "7": "喜剧片", "8": "爱情片", "9": "科幻片", "10": "恐怖片",
-            "20": "犯罪片", "12": "战争片", "21": "动漫片",
-            "13": "国产剧", "16": "欧美剧", "15": "日韩剧", "14": "港台剧", "25": "海外剧",
-            "26": "大陆综艺", "27": "日韩综艺", "28": "港台综艺", "29": "欧美综艺", "30": "海外综艺",
-            "31": "国产动漫", "32": "日本动漫", "33": "欧美动漫", "34": "海外动漫",
+            "1": {"name": "电影", "sub": {
+                "6": "动作片", "7": "喜剧片", "8": "爱情片", "9": "科幻片", "10": "恐怖片",
+                "20": "犯罪片", "12": "战争片", "21": "动漫片",
+            }},
+            "2": {"name": "连续剧", "sub": {
+                "13": "国产剧", "16": "欧美剧", "15": "日韩剧", "14": "港台剧", "25": "海外剧",
+            }},
+            "3": {"name": "综艺", "sub": {
+                "26": "大陆综艺", "27": "日韩综艺", "28": "港台综艺", "29": "欧美综艺", "30": "海外综艺",
+            }},
+            "4": {"name": "动漫", "sub": {
+                "31": "国产动漫", "32": "日本动漫", "33": "欧美动漫", "34": "海外动漫",
+            }},
+            "37": {"name": "短剧", "sub": {}},
+            "38": {"name": "纪录片", "sub": {}},
         }
 
     def getName(self):
@@ -76,19 +90,53 @@ class Spider(Spider):
 
     @staticmethod
     def _line_rank(ln):
-        """线路排序：保留站点原始顺序即可（站点已无 VIP 线路概念，from 变为 iqym3u8/bfzym3u8/hhm3u8/xlm3u8）"""
-        return 0
+        """线路排序：华视界VIP(xpgm3u8) 最快最稳 → VIP 4K(xpgm3u8_4k) → 其他非VIP线路"""
+        from_ = ln.get('from') or ''
+        if from_ == 'xpgm3u8':
+            return 0
+        if 'xpgm3u8_4k' in from_ or from_ == 'xpgm3u8_4k':
+            return 1
+        return 2
+
+    @staticmethod
+    def _parse_extend(extend):
+        """解析 filter 传来的二级分类选择，返回子分类 type_id（无则 None）"""
+        if not extend:
+            return None
+        try:
+            ext = json.loads(extend)
+        except Exception:
+            return None
+        if isinstance(ext, dict):
+            for v in ext.values():
+                if v:
+                    return str(v)
+        elif isinstance(ext, list):
+            for item in ext:
+                if isinstance(item, dict):
+                    v = item.get('value') or item.get('v')
+                    if v:
+                        return str(v)
+        return None
 
     # ---------------- 首页 / 分类 ----------------
     def homeContent(self, filter):
         classes = []
-        for tid, name in self.types.items():
-            classes.append({"type_name": name, "type_id": tid})
-        return {'class': classes, 'filters': {}}
+        filters = {}
+        for tid, info in self.types.items():
+            classes.append({"type_name": info["name"], "type_id": tid})
+            if info["sub"]:
+                filters[tid] = [{
+                    "key": "类型", "name": "类型",
+                    "value": [{"n": "全部", "v": ""}] +
+                             [{"n": n, "v": stid} for stid, n in info["sub"].items()],
+                }]
+        return {'class': classes, 'filters': filters}
 
     def homeVideoContent(self):
+        # 网页首页「推荐」区 = get_list?level=9（VIP 正片：连续剧/动漫/综艺，排除短剧）
         try:
-            d = self._json('/api.php/vod/get_list', {"limit": 24, "offset": 0, "orderby": "time_add"})
+            d = self._json('/api.php/vod/get_list', {"limit": 36, "offset": 0, "level": 9})
             info = d.get('info') or {}
             return {'list': self._parse_list(info.get('rows') or [])}
         except Exception:
@@ -97,13 +145,19 @@ class Spider(Spider):
     def _parse_list(self, rows):
         vods = []
         for it in rows:
+            vod_en = it.get('vod_en') or ''
             vods.append({
                 'vod_id': str(it.get('vod_id') or it.get('id') or ''),
                 'vod_name': it.get('vod_name') or it.get('name') or '',
                 'vod_pic': self._pic(it.get('vod_pic') or it.get('pic') or ''),
                 'vod_remarks': it.get('vod_remarks') or it.get('state') or '',
                 'vod_year': str(it.get('vod_year') or it.get('year') or ''),
+                '_vip': 1 if str(vod_en).startswith('xpg') else 0,
             })
+        # 有 VIP 线路的正片排前面（稳定排序，其余保持原顺序）
+        vods.sort(key=lambda v: 0 if v.get('_vip') else 1)
+        for v in vods:
+            v.pop('_vip', None)
         return vods
 
     def categoryContent(self, tid, pg, filter, extend):
@@ -111,8 +165,10 @@ class Spider(Spider):
             pg = int(pg) if pg else 1
             limit = 36
             offset = (pg - 1) * limit
+            # 二级分类：extend 里选中了子分类就优先用子分类 id，否则用一级分类 id
+            type_id = self._parse_extend(extend) or str(tid)
             d = self._json('/api.php/vod/get_list', {"limit": limit, "offset": offset,
-                                                     "type_id": tid, "orderby": "time_add"})
+                                                     "type_id": type_id, "orderby": "time_add"})
             info = d.get('info') or {}
             total = int(info.get('total') or 0)
             pagecount = (total + limit - 1) // limit if limit else 1
@@ -166,8 +222,8 @@ class Spider(Spider):
 
             froms = []
             lines_urls = []
-            # 保持站点原始线路顺序（不再做 VIP 排序，站点已无 VIP 线路概念）
-            play_list = info.get('vod_play_list') or []
+            # VIP 线路排前面（默认选中最快线路）
+            play_list = sorted((info.get('vod_play_list') or []), key=self._line_rank)
             for ln in play_list:
                 note = ln.get('note') or (ln.get('player_info') or {}).get('show') \
                        or ln.get('from') or '线路'
