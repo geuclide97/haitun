@@ -19,6 +19,15 @@
       "filterable": 1
     },
     {
+      "key": "4K聚合_精简",
+      "name": "🐬4K聚合_精简.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/4K%E8%81%9A%E5%90%88_%E7%B2%BE%E7%AE%80.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "Freeok",
       "name": "🐬Freeok.py",
       "type": 3,
@@ -172,6 +181,15 @@
       "filterable": 1
     },
     {
+      "key": "kanke4_direct",
+      "name": "🐬kanke4_direct.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/kanke4_direct.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "kksm",
       "name": "🐬kksm.py",
       "type": 3,
@@ -257,6 +275,15 @@
       "name": "🐬影探网页线.py",
       "type": 3,
       "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E5%BD%B1%E6%8E%A2%E7%BD%91%E9%A1%B5%E7%BA%BF.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "我的哔哩",
+      "name": "🐬我的哔哩.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E6%88%91%E7%9A%84%E5%93%94%E5%93%A9.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
