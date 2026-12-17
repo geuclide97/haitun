@@ -72,6 +72,16 @@ class Spider(Spider):
             return url
         return url
 
+    @staticmethod
+    def _line_rank(ln):
+        """线路排序：华视界VIP(xpgm3u8) 最快最稳 → VIP 4K → 其他非VIP线路"""
+        from_ = ln.get('from') or ''
+        if from_ == 'xpgm3u8':
+            return 0
+        if 'xpgm3u8' in from_:
+            return 1
+        return 2
+
     # ---------------- 首页 / 分类 ----------------
     def homeContent(self, filter):
         classes = []
@@ -90,13 +100,21 @@ class Spider(Spider):
     def _parse_list(self, rows):
         vods = []
         for it in rows:
+            vod_en = it.get('vod_en') or ''
             vods.append({
                 'vod_id': str(it.get('vod_id') or it.get('id') or ''),
                 'vod_name': it.get('vod_name') or it.get('name') or '',
                 'vod_pic': self._pic(it.get('vod_pic') or it.get('pic') or ''),
                 'vod_remarks': it.get('vod_remarks') or it.get('state') or '',
                 'vod_year': str(it.get('vod_year') or it.get('year') or ''),
+                # 站点用 vod_en 前缀 xpg 标记带「华视界VIP线路」的片（可看/最快），
+                # 无 VIP 的片是拼音/英文标识，多走已失效的 CDN
+                '_vip': 1 if vod_en.startswith('xpg') else 0,
             })
+        # 有 VIP 线路的排前面（稳定排序，其余保持原顺序）
+        vods.sort(key=lambda v: 0 if v.get('_vip') else 1)
+        for v in vods:
+            v.pop('_vip', None)
         return vods
 
     def categoryContent(self, tid, pg, filter, extend):
@@ -159,7 +177,9 @@ class Spider(Spider):
 
             froms = []
             lines_urls = []
-            for ln in (info.get('vod_play_list') or []):
+            # VIP 线路排前面（默认选中最快线路）
+            play_list = sorted((info.get('vod_play_list') or []), key=self._line_rank)
+            for ln in play_list:
                 note = ln.get('note') or (ln.get('player_info') or {}).get('show') \
                        or ln.get('from') or '线路'
                 sid = ln.get('sid') or 0
