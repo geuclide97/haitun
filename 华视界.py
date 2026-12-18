@@ -167,8 +167,10 @@ class Spider(Spider):
             offset = (pg - 1) * limit
             # 二级分类：extend 里选中了子分类就优先用子分类 id，否则用一级分类 id
             type_id = self._parse_extend(extend) or str(tid)
+            # 不加 orderby，用站点默认排序（VIP 优先，跟网页端分类页一致）；
+            # 若加 orderby=time_add 会把最新添加的 AI漫剧(短剧)顶到最前，污染连续剧分类
             d = self._json('/api.php/vod/get_list', {"limit": limit, "offset": offset,
-                                                     "type_id": type_id, "orderby": "time_add"})
+                                                     "type_id": type_id})
             info = d.get('info') or {}
             total = int(info.get('total') or 0)
             pagecount = (total + limit - 1) // limit if limit else 1
