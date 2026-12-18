@@ -1,6 +1,15 @@
 {
   "sites": [
     {
+      "key": "1234影视",
+      "name": "🐬1234影视.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/1234%E5%BD%B1%E8%A7%86.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "4Kvm",
       "name": "🐬4Kvm.js",
       "type": 3,
@@ -509,6 +518,15 @@
       "name": "🐬莫小影.py",
       "type": 3,
       "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E8%8E%AB%E5%B0%8F%E5%BD%B1.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "蝴蝶影视",
+      "name": "🐬蝴蝶影视.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E8%9D%B4%E8%9D%B6%E5%BD%B1%E8%A7%86.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
