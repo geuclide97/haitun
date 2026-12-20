@@ -262,6 +262,15 @@
       "filterable": 1
     },
     {
+      "key": "夜猫4K",
+      "name": "🐬夜猫4K.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E5%A4%9C%E7%8C%AB4K.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "山楂影视",
       "name": "🐬山楂影视.py",
       "type": 3,
@@ -406,6 +415,15 @@
       "filterable": 1
     },
     {
+      "key": "皮皮狗4K",
+      "name": "🐬皮皮狗4K.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E7%9A%AE%E7%9A%AE%E7%8B%974K.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "看剧AI19",
       "name": "🐬看剧AI19.py",
       "type": 3,
@@ -541,6 +559,15 @@
       "filterable": 1
     },
     {
+      "key": "追光影院",
+      "name": "🐬追光影院.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E8%BF%BD%E5%85%89%E5%BD%B1%E9%99%A2.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "追剧吧",
       "name": "🐬追剧吧.py",
       "type": 3,
@@ -554,6 +581,15 @@
       "name": "🐬追影.py",
       "type": 3,
       "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E8%BF%BD%E5%BD%B1.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
+      "key": "酷影",
+      "name": "🐬酷影.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E9%85%B7%E5%BD%B1.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
