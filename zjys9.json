@@ -298,6 +298,15 @@
       "filterable": 1
     },
     {
+      "key": "悦酷TV",
+      "name": "🐬悦酷TV.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E6%82%A6%E9%85%B7TV.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "我的哔哩",
       "name": "🐬我的哔哩.py",
       "type": 3,
