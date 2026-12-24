@@ -271,6 +271,15 @@
       "filterable": 1
     },
     {
+      "key": "好看MV",
+      "name": "🐬好看MV.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E5%A5%BD%E7%9C%8BMV.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "山楂影视",
       "name": "🐬山楂影视.py",
       "type": 3,
