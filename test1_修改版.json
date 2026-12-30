@@ -1,5 +1,5 @@
 {
-  "spider": "https://raw.githubusercontent.com/geuclide97/haitun/main/jar/spider_bvjuyuan_bd.jar",
+  "spider": "https://raw.githubusercontent.com/geuclide97/haitun/main/jar/spider_bv_bd2.jar",
   "wallpaper": "https://api.dujin.org/bing/1920.php",
   "playerType": 2,
   "sites": [
@@ -8,7 +8,7 @@
       "name": "布丁丨BV映厅丨影视",
       "type": 3,
       "api": "csp_Bvjuyuan",
-      "jar": "https://raw.githubusercontent.com/geuclide97/haitun/main/jar/spider_bvjuyuan_bd.jar",
+      "jar": "https://raw.githubusercontent.com/geuclide97/haitun/main/jar/spider_bv_bd2.jar",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
