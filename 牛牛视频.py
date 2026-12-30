@@ -24,6 +24,11 @@
   4. 请求加总时间预算，避免多域名重试把壳内加载拖到超时
   5. AES 逆列混淆改查表，降低手机端解密耗时
   6. 按用户要求追加屏蔽 12 AI短剧（分类/首页/搜索/详情/断网兜底全部生效）
+  7. 2026-12-30 修复"所有影片无法播放"：
+     a) 解析接口响应改为 AES/ECB 解密（djzy 返回加密 JSON，此前按明文解析必然失败）
+     b) detailContent 对直链线路首集做 6s 预检，可用线路排第一（TVBox 默认播第一条，
+        大量采集站直链已 404/403/断连，死链在前即全片不可播）
+     c) 短剧等内码线路 djzy 服务端已改 url= 传参（id= 返回 id空白）
 """
 import base64
 import json
@@ -32,7 +37,7 @@ import sys
 import time
 import ssl
 from urllib import request as _rq
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlparse
 
 # ---------------- 内联 AES（纯标准库，壳里不需要装依赖） ----------------
 _SBOX = [
@@ -352,6 +357,16 @@ def _join(*parts):
     return "$$$".join([p for p in parts if p])
 
 
+# 直链预检：仅 GET 首字节，6 秒超时；失败/异常一律视为不可用
+def _probe_ok(url):
+    try:
+        raw = _http(url, {"User-Agent": _UA_M3U8}, retries=0,
+                    deadline=time.time() + 6.0)
+        return bool(raw)
+    except Exception:
+        return False
+
+
 # FongMi/TVBox 的 py 源壳提供 base.spider.Spider（fetch 走 Java OkHttp）；
 # 普通 CPython / 其它壳没有这个包，退化为 object，由 _http 走 requests/urllib。
 try:
@@ -532,7 +547,15 @@ class Spider(_BaseSpider):
             label = pid + ("" if direct else "(需解析)")
             line = (label, "#".join("%s$%s" % (n, u) for n, u in zip(names, urls)))
             if direct:
-                direct_lines.append(line)
+                # 首集地址可直连的线路优先（2026-12 实测：大量采集站直链已失效，
+                # TVBox 默认播第一条，死链在前会表现为"全部无法播放"）
+                try:
+                    if _probe_ok(urls[0]):
+                        direct_lines.insert(0, line)
+                    else:
+                        direct_lines.append(line)
+                except Exception:
+                    direct_lines.append(line)
             elif pid in PARSERS:
                 code_lines.append(line)   # 有解析接口的内码线路
             # 其余（xm3u8/xiaocao 等特殊源）域名已停，直接丢弃
@@ -575,16 +598,33 @@ class Spider(_BaseSpider):
         return {"parse": 0, "playUrl": "", "url": u, "header": hdr}
 
     def _parse_code(self, pid, code):
-        """内码 -> 真实播放地址（走 jx 解析接口）"""
+        """内码 -> 真实播放地址（走 jx 解析接口）
+        2026-12 实测：djzy 等解析接口响应为 AES/ECB 加密 JSON
+        （密钥规则与主站一致：请求「路径?参数」前 16 位，不足补 '0'）"""
         item = PARSERS.get(pid)
         if not item:
             return ""
         tpl, ua = item
         url = tpl % quote(code, safe="")
         try:
-            raw = _http(url, {"User-Agent": ua or _UA_M3U8}).decode("utf-8", "replace")
+            raw = _http(url, {"User-Agent": ua or _UA_M3U8})
         except Exception:
             return ""
+        if isinstance(raw, bytes):
+            raw = raw.strip()
+        else:
+            raw = raw.strip().encode("utf-8", "replace")
+        # 解析接口与主站同构：Base64 + AES/ECB，密钥 = 路径?参数 前 16 位
+        try:
+            parsed = urlparse(url)
+            raw = decrypt_ecb(base64.b64decode(raw),
+                              _key(parsed.path + "?" + parsed.query))
+            raw = raw.decode("utf-8", "replace")
+        except Exception:
+            try:
+                raw = raw.decode("utf-8", "replace")
+            except Exception:
+                return ""
         # JSON 形式
         try:
             j = json.loads(raw)
