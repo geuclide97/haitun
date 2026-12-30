@@ -4,6 +4,16 @@
   "playerType": 2,
   "sites": [
     {
+      "key": "bvjuyuan",
+      "name": "布丁丨BV映厅丨影视",
+      "type": 3,
+      "api": "csp_Bvjuyuan",
+      "jar": "https://raw.githubusercontent.com/geuclide97/haitun/main/jar/spider_bvjuyuan_bd.jar",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "看剧ai",
       "name": "看剧ai",
       "type": 3,
@@ -435,16 +445,6 @@
       "type": 3,
       "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E7%89%9B%E7%89%9B%E8%A7%86%E9%A2%91.py",
       "changeable": 0,
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "bvjuyuan",
-      "name": "布丁丨BV映厅丨影视",
-      "type": 3,
-      "api": "csp_Bvjuyuan",
-      "jar": "https://raw.githubusercontent.com/geuclide97/haitun/main/jar/spider_bvjuyuan_bd.jar",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
