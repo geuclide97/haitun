@@ -107,22 +107,13 @@
       "key": "荐片",
       "name": "荐片",
       "type": 3,
-      "api": "https://dogpan.com/f/1jRWhq/%E8%8D%90%E7%89%87.js",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E8%8D%90%E7%89%87.js",
       "changeable": 0,
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
     },
-    {
-      "key": "IFN4K.py",
-      "name": "IFN4K.py",
-      "type": 3,
-      "api": "https://dogpan.com/f/xGxoIx/IFN4K.py",
-      "changeable": 0,
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
+
     {
       "key": "4KVM.py",
       "name": "4KVM.py",
