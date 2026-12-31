@@ -82,6 +82,19 @@ class Spider(Spider):
         r = self.fetch(url, headers=self.headers)
         return json.loads(r.text)
 
+    # 2026-12-30：cloud.yuntongclouds.com 的 HTTPS 证书 12-30 到期未续，
+    # 老安卓 TV 播放器校验证书失败表现为"一直转圈"；替换为同站镜像域名 dubo.oulehdtv.tv
+    # （实测同路径 200，20/20 存活）。域名恢复后可移除该映射。
+    _HOST_MAP = {
+        'https://cloud.yuntongclouds.com': 'https://dubo.oulehdtv.tv',
+    }
+
+    def _fix_url(self, url):
+        for old_host, new_host in self._HOST_MAP.items():
+            if url.startswith(old_host):
+                return new_host + url[len(old_host):]
+        return url
+
     def _pic(self, url):
         if not url:
             return ''
@@ -203,11 +216,11 @@ class Spider(Spider):
             urls = data['data'].get('urls', [])
             for u in urls:
                 if u.get('index') == idx and u.get('url'):
-                    return {'parse': 0, 'url': u.get('url', ''), 'header': self.headers}
+                    return {'parse': 0, 'url': self._fix_url(u.get('url', '')), 'header': self.headers}
             # 兜底：返回第一个有 url 的条目，避免选中空"全集播放"时播放失败
             for u in urls:
                 if u.get('url'):
-                    return {'parse': 0, 'url': u.get('url', ''), 'header': self.headers}
+                    return {'parse': 0, 'url': self._fix_url(u.get('url', '')), 'header': self.headers}
             return {'parse': 0, 'url': '', 'header': self.headers}
         except Exception:
             return {'parse': 0, 'url': '', 'header': self.headers}
