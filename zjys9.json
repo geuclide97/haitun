@@ -442,6 +442,15 @@
       "filterable": 1
     },
     {
+      "key": "瓜子影视",
+      "name": "🐬瓜子影视.py",
+      "type": 3,
+      "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/%E7%93%9C%E5%AD%90%E5%BD%B1%E8%A7%86.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    },
+    {
       "key": "皮皮狗4K",
       "name": "🐬皮皮狗4K.py",
       "type": 3,
