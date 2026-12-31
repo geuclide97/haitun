@@ -175,7 +175,12 @@ class Spider(Spider):
             vod['vod_content'] = d.get('content', '') or d.get('blurb', '')
 
             parts = []
-            for u in d.get('urls', []):
+            # 2026-12-30 修复：短剧类详情会返回无 url 的"全集播放"条目且排在首位，
+            # TVBox 默认播放第一项导致"详情/播放失败"；过滤空 url 条目并按 index 排序
+            playable = [u for u in (d.get('urls') or [])
+                        if u.get('url') and (u.get('title') or '') != '全集播放']
+            playable.sort(key=lambda u: u.get('index') or 0)
+            for u in playable:
                 idx = u.get('index', 1)
                 title = u.get('title', '') or f'第{idx}集'
                 parts.append(f"{title}${vid}_{idx}")
@@ -197,10 +202,12 @@ class Spider(Spider):
             data = self._get(f'/v1/pub/vod/detail/{vid}/true')
             urls = data['data'].get('urls', [])
             for u in urls:
-                if u.get('index') == idx:
-                    url = u.get('url', '')
-                    if url:
-                        return {'parse': 0, 'url': url, 'header': self.headers}
+                if u.get('index') == idx and u.get('url'):
+                    return {'parse': 0, 'url': u.get('url', ''), 'header': self.headers}
+            # 兜底：返回第一个有 url 的条目，避免选中空"全集播放"时播放失败
+            for u in urls:
+                if u.get('url'):
+                    return {'parse': 0, 'url': u.get('url', ''), 'header': self.headers}
             return {'parse': 0, 'url': '', 'header': self.headers}
         except Exception:
             return {'parse': 0, 'url': '', 'header': self.headers}
