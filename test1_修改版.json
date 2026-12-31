@@ -74,7 +74,7 @@
       "key": "咕噜",
       "name": "咕噜",
       "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/咕噜.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E5%92%95%E5%99%9C.py",
       "changeable": 0,
       "searchable": 1,
       "quickSearch": 1,
@@ -162,7 +162,7 @@
       "key": "py_4KAV",
       "name": "4KAV(T3)",
       "type": 3,
-      "api": "https://clun.top/py/4KAV.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/4KAV.py",
       "quickSearch": 1,
       "searchable": 1,
       "filterable": 1
