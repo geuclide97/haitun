@@ -100,15 +100,7 @@
       "quickSearch": 1,
       "filterable": 0
     },
-    {
-      "key": "欧乐影院",
-      "name": "欧乐影院",
-      "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E6%AC%A7%E4%B9%90%E5%BD%B1%E9%99%A22.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
+
     {
       "key": "橘汁",
       "name": "🍊橘汁｜蓝光秒播",
