@@ -162,16 +162,7 @@
       "quickSearch": 1,
       "filterable": 1
     },
-    {
-      "key": "追影.py",
-      "name": "追影.py",
-      "type": 3,
-      "api": "https://dogpan.com/f/nZpVtm/zhuiying.py",
-      "changeable": 0,
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
+
     {
       "key": "uvod.py",
       "name": "uvod.py",
@@ -182,16 +173,7 @@
       "quickSearch": 1,
       "filterable": 0
     },
-    {
-      "key": "片库py",
-      "name": "片库py",
-      "type": 3,
-      "api": "https://dogpan.com/f/1jlvTq/pianku.py",
-      "changeable": 0,
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
+
     {
       "key": "py_4KAV",
       "name": "4KAV(T3)",
@@ -252,16 +234,7 @@
       "quickSearch": 1,
       "filterable": 0
     },
-    {
-      "key": "酷客影院",
-      "name": "酷客影院",
-      "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/8kvod.py",
-      "changeable": 0,
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
+
     {
       "key": "咕噜4K",
       "name": "咕噜4K",
