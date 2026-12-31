@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-欧乐影院 (olevod.com) TVBox Python 爬虫
+欧乐影院 (olevod.com) TVBox Python 爬虫 v2（换文件名绕壳缓存）
 适配 2026-09 新版 API (api.olelive.com)
 
 原爱壹帆(iyf.tv)免费档只有 576P，且 VIP 墙锁死 720P+。欧乐影院免费档即为 720P(1280x720)，
@@ -15,6 +15,7 @@
 """
 
 import json
+import re
 import time
 import hashlib
 
@@ -209,9 +210,13 @@ class Spider(Spider):
 
     def playerContent(self, flag, id, vipFlags):
         try:
-            parts = str(id).split('_')
-            vid = parts[0]
-            idx = int(parts[1]) if len(parts) > 1 else 1
+            # 2026-12-30：部分壳会把"线路名$集id"整体作为 id 传入（如 "欧乐影院$89296_1"），
+            # 旧代码 str(id).split('_') 拿到错误 vid 导致详情请求失败 -> 空 url -> 播放一直转圈。
+            # 从尾部正则提取 vid_idx，兼容任意前缀/空白。
+            mm = re.search(r'(\d+)_(\d+)\s*$', str(id).strip())
+            if not mm:
+                return {'parse': 0, 'url': '', 'header': self.headers}
+            vid, idx = mm.group(1), int(mm.group(2))
             data = self._get(f'/v1/pub/vod/detail/{vid}/true')
             urls = data['data'].get('urls', [])
             for u in urls:
