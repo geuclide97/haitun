@@ -61,6 +61,10 @@ fEOzPz7hb/vItV43vBJV2FcM72Hdcv3DccIFuEV9LQ8vcmuetld98eksja9vQ1Ol
         self._categories = None
         self._cat_map = {}  # type_id -> parent_category_id
         self._bad_cat_ids = set()  # 成人分类 ID 集合
+        # 预加载 RSA 密钥对象（importKey 私钥约 12ms/次，缓存后每次请求免重复解析，加快启动）
+        from Crypto.PublicKey import RSA
+        self._server_pub_key = RSA.importKey(self.SERVER_PUBLIC_KEY)
+        self._client_priv_key = RSA.importKey(self.CLIENT_PRIVATE_KEY)
         return None
 
     def getName(self):
@@ -78,10 +82,8 @@ fEOzPz7hb/vItV43vBJV2FcM72Hdcv3DccIFuEV9LQ8vcmuetld98eksja9vQ1Ol
         return ''.join(random.choice(chars) for _ in range(length))
 
     @staticmethod
-    def _rsa_encrypt(data, key_str):
-        from Crypto.PublicKey import RSA
+    def _rsa_encrypt(data, key):
         from Crypto.Cipher import PKCS1_v1_5
-        key = RSA.importKey(key_str)
         cipher = PKCS1_v1_5.new(key)
         return base64.b64encode(cipher.encrypt(data.encode())).decode()
 
@@ -101,10 +103,8 @@ fEOzPz7hb/vItV43vBJV2FcM72Hdcv3DccIFuEV9LQ8vcmuetld98eksja9vQ1Ol
         return unpad(cipher.decrypt(raw), 16).decode()
 
     @staticmethod
-    def _rsa_decrypt(data, key_str):
-        from Crypto.PublicKey import RSA
+    def _rsa_decrypt(data, key):
         from Crypto.Cipher import PKCS1_v1_5
-        key = RSA.importKey(key_str)
         cipher = PKCS1_v1_5.new(key)
         return cipher.decrypt(base64.b64decode(data), None).decode()
 
@@ -112,14 +112,14 @@ fEOzPz7hb/vItV43vBJV2FcM72Hdcv3DccIFuEV9LQ8vcmuetld98eksja9vQ1Ol
         aes_key = self._random_str(16)
         iv = 'abcdefghijklmnop'
         encrypted_data = self._aes_encrypt(json.dumps(data, separators=(',', ':')), aes_key, iv)
-        encrypted_key = self._rsa_encrypt(aes_key, self.SERVER_PUBLIC_KEY)
+        encrypted_key = self._rsa_encrypt(aes_key, self._server_pub_key)
         return f'{encrypted_data}.{encrypted_key}'
 
     def _decrypt_response(self, data):
         parts = data.split('.')
         if len(parts) != 2:
             return None
-        aes_key = self._rsa_decrypt(parts[1], self.CLIENT_PRIVATE_KEY)
+        aes_key = self._rsa_decrypt(parts[1], self._client_priv_key)
         iv = 'abcdefghijklmnop'
         try:
             decrypted = self._aes_decrypt(parts[0], aes_key, iv)
@@ -181,26 +181,35 @@ fEOzPz7hb/vItV43vBJV2FcM72Hdcv3DccIFuEV9LQ8vcmuetld98eksja9vQ1Ol
         cats = []
         self._cat_map = {}
         self._bad_cat_ids = set()
-        # 只保留顶层分类(pid=0)，到"儿童"为止：
-        # 电影/电视剧/综艺/动漫/体育/纪录片/粤台专区/儿童 共 8 个
-        # 午夜版(108)等成人分类被 ADULT_KEYWORDS 过滤，所有子分类不再单独列出
-        # (点进顶层分类即可看到该分类下全部子分类内容)
+        # 遇到"粤台专区"分类后，其后的所有分类都视为成人内容，全部删除
+        stop_after = '粤台专区'
+        stopped = False
         if result and 'category_list' in result:
             for cat in result['category_list']:
                 cid = str(cat.get('id') or '')
                 name = str(cat.get('name') or '')
                 pid = cat.get('pid', 0)
-                if not cid or not name:
-                    continue
-                # 子分类一律不收
-                if pid != 0:
-                    continue
-                # 检测是否为成人分类(午夜版等)
-                if any(kw in name for kw in self.ADULT_KEYWORDS):
-                    self._bad_cat_ids.add(int(cid))
-                    continue
-                cats.append({'type_id': cid, 'type_name': name})
-                self._cat_map[cid] = int(cid)
+                if cid and name:
+                    # 检测是否为成人分类
+                    is_adult = any(kw in name for kw in self.ADULT_KEYWORDS)
+                    if is_adult:
+                        cid_int = int(cid)
+                        self._bad_cat_ids.add(cid_int)
+                        if pid > 0:
+                            self._bad_cat_ids.add(pid)
+                        continue
+                    # 遇到"粤台专区"分类后，其后的分类全部删除
+                    if stopped:
+                        cid_int = int(cid)
+                        self._bad_cat_ids.add(cid_int)
+                        if pid > 0:
+                            self._bad_cat_ids.add(pid)
+                        continue
+                    cats.append({'type_id': cid, 'type_name': name})
+                    # 记录父分类映射：如果 pid=0 则用自身 id，否则用 pid
+                    self._cat_map[cid] = pid if pid > 0 else int(cid)
+                    if name == stop_after:
+                        stopped = True
         self._categories = cats
         return cats
 
@@ -218,7 +227,7 @@ fEOzPz7hb/vItV43vBJV2FcM72Hdcv3DccIFuEV9LQ8vcmuetld98eksja9vQ1Ol
             if self._categories:
                 for cat in self._categories:
                     tid = cat['type_id']
-                    params = {'page': 1, 'pagesize': 5}
+                    params = {'page': 1, 'pagesize': 20}
                     parent_id = self._get_parent_category_id(tid)
                     if parent_id is not None:
                         params['parent_category_id'] = parent_id
