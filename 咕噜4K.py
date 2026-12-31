@@ -473,8 +473,8 @@ class GuluClient:
     def boot(self):
         """AppBoot — 三层嵌套设备信息; 不带版本号服务器返回 500 getAppVersion() on null"""
         aid = self.android_id.decode()
-        device_info = pb_str(1, "咕噜咕噜") + pb_str(2, "2.1.2") \
-                    + pb_str(3, "com.jymqfh.xee") + pb_str(4, aid) + pb_str(5, "212")
+        device_info = pb_str(1, "咕噜咕噜") + pb_str(2, "2.3.0") \
+                    + pb_str(3, "com.jymqfh.xee") + pb_str(4, aid) + pb_str(5, "230")
         device_state = pb_str(1, aid) + pb_var(2, 0) + pb_str(3, "11") \
                      + pb_str(4, "Pixel 4") + pb_str(5, "google/redfin/redfin:11/RQ3A.211001.001") \
                      + pb_str(6, "google") + pb_str(7, "redfin") + pb_var(8, 0) \
