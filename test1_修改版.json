@@ -101,25 +101,8 @@
       "filterable": 0
     },
 
-    {
-      "key": "橘汁",
-      "name": "🍊橘汁｜蓝光秒播",
-      "type": 3,
-      "api": "https://dogpan.com/f/Z4jVfQ/%E6%A9%98%E6%B1%81.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1,
-      "changeable": 0
-    },
-    {
-      "key": "猎手4k",
-      "name": "猎手4k",
-      "type": 3,
-      "api": "https://dogpan.com/f/DRGJH3/%E7%8C%8E%E6%89%8B.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
+
+
     {
       "key": "荐片",
       "name": "荐片",
