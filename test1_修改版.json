@@ -152,15 +152,7 @@
       "quickSearch": 1,
       "filterable": 0
     },
-    {
-      "key": "剧ok",
-      "name": "剧ok",
-      "type": 3,
-      "api": "https://dogpan.com/f/DR5vS3/juok.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
+
     {
       "key": "JinPai",
       "name": "🏅┃金牌┃影院",
