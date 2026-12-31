@@ -40,7 +40,7 @@
       "key": "SA视频",
       "name": "🎬SA视频｜秒播",
       "type": 3,
-      "api": "https://dogpan.com/f/66Zmiy/SA.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/SA.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1,
@@ -54,7 +54,7 @@
       "key": "凡客",
       "name": "凡客",
       "type": 3,
-      "api": "https://dogpan.com/f/Z43kiQ/%E5%87%A1%E5%AE%A2TV.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E5%87%A1%E5%AE%A2TV.py",
       "changeable": 0,
       "searchable": 1,
       "quickSearch": 1,
@@ -64,7 +64,7 @@
       "key": "豆花",
       "name": "豆花",
       "type": 3,
-      "api": "https://dogpan.com/f/NxNwFj/%E8%B1%86%E8%8A%B1%E7%94%B5%E5%BD%B1.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E8%B1%86%E8%8A%B1%E7%94%B5%E5%BD%B1.py",
       "changeable": 0,
       "searchable": 1,
       "quickSearch": 1,
@@ -84,25 +84,13 @@
       "key": "py_aigua",
       "name": "爱瓜TV(T3)",
       "type": 3,
-      "api": "https://dogpan.com/f/xGNZFx/aigua.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/aigua.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1,
       "order_num": 5,
       "ext": ""
     },
-    {
-      "key": "独播JS",
-      "name": "丨独播丨JS",
-      "type": 3,
-      "api": "https://dogpan.com/f/pgPZCA/%E7%8B%AC%E6%92%AD%E5%BA%93.js",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
-
-
-
     {
       "key": "荐片",
       "name": "荐片",
@@ -113,7 +101,6 @@
       "quickSearch": 1,
       "filterable": 0
     },
-
     {
       "key": "4KVM.py",
       "name": "4KVM.py",
@@ -138,7 +125,7 @@
       "key": "ppnix",
       "name": "ppnix",
       "type": 3,
-      "api": "https://dogpan.com/f/NxmWFj/ppnix.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/ppnix.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
@@ -147,12 +134,11 @@
       "key": "多瑙影院",
       "name": "多瑙影院",
       "type": 3,
-      "api": "https://dogpan.com/f/Bgp4C8/%E5%A4%9A%E7%91%99%E5%BD%B1%E9%99%A2.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E5%A4%9A%E7%91%99%E5%BD%B1%E9%99%A2.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
     },
-
     {
       "key": "JinPai",
       "name": "🏅┃金牌┃影院",
@@ -162,18 +148,16 @@
       "quickSearch": 1,
       "filterable": 1
     },
-
     {
       "key": "uvod.py",
       "name": "uvod.py",
       "type": 3,
-      "api": "https://dogpan.com/f/3lnqT2/uvod.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/uvod.py",
       "changeable": 0,
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 0
     },
-
     {
       "key": "py_4KAV",
       "name": "4KAV(T3)",
@@ -206,7 +190,7 @@
       "key": "wencai",
       "name": "✏️┆金牌┆影视",
       "type": 3,
-      "api": "https://dogpan.com/f/oYPVUv/%E6%96%87%E6%89%8D.py",
+      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E6%96%87%E6%89%8D.py",
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1,
@@ -224,17 +208,6 @@
       "quickSearch": 1,
       "filterable": 1
     },
-    {
-      "key": "袋鼠影视",
-      "name": "袋鼠影视",
-      "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%E8%A2%8B%E9%BC%A0%E5%BD%B1%E8%A7%86.py",
-      "changeable": 0,
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 0
-    },
-
     {
       "key": "咕噜4K",
       "name": "咕噜4K",
@@ -316,26 +289,6 @@
       "name": "瓜子",
       "type": 3,
       "api": "https://raw.githubusercontent.com/geuclide97/zjys9-py/main/guazi.py",
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "[4K]云播",
-      "name": "[4K]云播",
-      "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%5B4K%5D%E4%BA%91%E6%92%AD.py",
-      "changeable": 0,
-      "searchable": 1,
-      "quickSearch": 1,
-      "filterable": 1
-    },
-    {
-      "key": "[4K]影探",
-      "name": "[4K]影探",
-      "type": 3,
-      "api": "https://raw.githubusercontent.com/geuclide97/haitun/main/%5B4K%5D%E5%BD%B1%E6%8E%A2.py",
-      "changeable": 0,
       "searchable": 1,
       "quickSearch": 1,
       "filterable": 1
