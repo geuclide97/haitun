@@ -61,8 +61,8 @@ USER_AGENT = "Dart/3.10 (dart:io)"
 # "2.2.5"（glgl.tv/api/site.php，2026-10-20），搜索/详情/线路全通，BUILD_NUMBER
 # 与 APP_SIGNATURE 无需改动。官方发版后若门禁复现，用下面命令查最新版再改此处：
 # curl -s "http://glgl.tv/api/site.php?ts=1" | grep -o "咕噜咕噜 [0-9.]*安卓端" | head -1
-APP_VERSION = "2.2.5"
-BUILD_NUMBER = "20109"
+APP_VERSION = "2.3.0"
+BUILD_NUMBER = "230"
 APP_SIGNATURE = "32E0AB4FF93A29CE0E6F0BFB01F2F1B788E76262731F3F30F509CB822428ED58"
 DEVICE_BUILD = "pangu-build-component-system-513739-s9vkd-rlxnj-p3rhm"
 VERSION_GUARD_MARKERS = ("__v99_", "glgl.tv", "111.170.58.215", "shu.jpg")
