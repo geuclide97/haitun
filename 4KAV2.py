@@ -1,11 +1,22 @@
 # -*- coding: utf-8 -*-
-# by @嗷呜  (stdlib-only rewrite: 去除 pyquery/lxml 依赖，TVBox 内置 Python 可直接运行)
+# by @嗷呜  (stdlib-only + requests first; no pyquery/lxml dependency)
 import sys
 import re
+import time
 from html.parser import HTMLParser
 
 sys.path.append('..')
 from base.spider import Spider
+
+_CACHE = {}
+_LAST_REQUEST = [0.0]
+
+
+def _throttle():
+    wait = 0.35 - (time.time() - _LAST_REQUEST[0])
+    if wait > 0:
+        time.sleep(wait)
+    _LAST_REQUEST[0] = time.time()
 
 
 class _Node(object):
@@ -131,20 +142,96 @@ class Spider(Spider):
         'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.8 Mobile/15E148 Safari/604.1'
     }
 
+    _HEADER_SETS = [
+        headers,
+        {
+            'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+            'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        },
+        {
+            'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.8 Mobile/15E148 Safari/604.1',
+            'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'accept-language': 'zh-CN,zh;q=0.9',
+        },
+    ]
+
     host = "https://4k-av.com"
+
+    def _get_text(self, url, headers):
+        _throttle()
+        self._last_status = 0
+        # 1) requests（与其它可用源一致）
+        try:
+            import requests
+            r = requests.get(url, headers=headers, timeout=20)
+            self._last_status = r.status_code
+            return r.text or ''
+        except Exception:
+            pass
+        # 2) TVBox self.fetch
+        try:
+            r = self.fetch(url, headers=headers)
+            self._last_status = getattr(r, 'status_code', 200) or 200
+            t = getattr(r, 'text', None)
+            if t is None:
+                c = getattr(r, 'content', None)
+                if isinstance(c, (bytes, bytearray)):
+                    t = c.decode('utf-8', 'replace')
+                else:
+                    t = str(r) if r else ''
+            if t:
+                return str(t)
+        except Exception:
+            pass
+        # 3) urllib 兜底
+        try:
+            import urllib.request
+            import urllib.error
+            import ssl
+            import gzip
+            req = urllib.request.Request(url, headers=headers)
+            ctx = ssl.create_default_context()
+            r = urllib.request.urlopen(req, timeout=20, context=ctx)
+            self._last_status = getattr(r, 'status', 200)
+            data = r.read()
+            if 'gzip' in (r.headers.get('Content-Encoding') or '').lower():
+                data = gzip.decompress(data)
+            return data.decode('utf-8', 'replace')
+        except urllib.error.HTTPError as e:
+            self._last_status = e.code
+        except Exception:
+            pass
+        return ''
 
     def _load(self, path=''):
         url = path if path.startswith('http') else self.host + path
-        try:
-            r = self.fetch(url, headers=self.headers)
-            text = getattr(r, 'text', None)
-            if text is None:
-                content = getattr(r, 'content', None)
-                text = content.decode('utf-8', 'replace') if isinstance(content, (bytes, bytearray)) else str(r)
-            return _parse(text)
-        except Exception as e:
-            print('4kav load error:', str(e)[:120])
-            return _Node('#document')
+        now = time.time()
+        self._forbidden = False
+        hit = _CACHE.get(url)
+        if hit and hit[0] > now:
+            return _parse(hit[1])
+        fallback = ''
+        for idx, hdrs in enumerate(self._HEADER_SETS):
+            if idx:
+                time.sleep(0.4)
+            try:
+                text = self._get_text(url, hdrs)
+            except Exception:
+                text = ''
+            if getattr(self, '_last_status', 0) == 403:
+                self._forbidden = True
+            if not text:
+                continue
+            ok = ('MainContent' in text) or ('cate_list' in text)
+            if ok and '403 Forbidden' not in text[:3000]:
+                _CACHE[url] = (now + 60, text)
+                return _parse(text)
+            if len(text) > len(fallback):
+                fallback = text
+        if fallback and 'MainContent' in fallback:
+            return _parse(fallback)
+        return _parse('')
 
     def homeContent(self, filter):
         data = self._load()
@@ -161,6 +248,11 @@ class Spider(Spider):
                         'type_name': name,
                         'type_id': href
                     })
+        if not classes:
+            if getattr(self, '_forbidden', False):
+                classes = [{'type_name': '4KAV 源站403限流·稍后重试', 'type_id': '__403__'}]
+            else:
+                classes = [{'type_name': '4KAV 加载失败·稍后重试', 'type_id': '__error__'}]
         result['class'] = classes
         box = _find(data, id_='MainContent_scrollul')
         ul = _find(box, tag='ul') if box is not None else None
@@ -174,8 +266,14 @@ class Spider(Spider):
     def categoryContent(self, tid, pg, filter, extend):
         data = self._load("%spage-%s.html" % (tid, pg))
         box = _find(data, id_='MainContent_newestlist')
+        items = self.getlist(_find_all(box, cls='NTMitem'))
+        if not items:
+            if getattr(self, '_forbidden', False):
+                items = [{'vod_id': '', 'vod_name': '4KAV 源站403限流，请稍后重试', 'vod_pic': '', 'vod_remarks': '403'}]
+            else:
+                items = [{'vod_id': '', 'vod_name': '4KAV 分类加载失败，请稍后重试', 'vod_pic': '', 'vod_remarks': ''}]
         result = {}
-        result['list'] = self.getlist(_find_all(box, cls='NTMitem'))
+        result['list'] = items
         result['page'] = pg
         result['pagecount'] = 9999
         result['limit'] = 90
@@ -280,6 +378,8 @@ class Spider(Spider):
 
     def searchContent(self, key, quick, pg="1"):
         data = self._searchContent_raw(key, quick, pg)
+        if not data.get('list') and getattr(self, '_forbidden', False):
+            data['list'] = [{'vod_id': '', 'vod_name': '4KAV 源站403限流，请稍后重试', 'vod_pic': '', 'vod_remarks': '403'}]
         return self._normalize_page(data, pg)
 
     def _normalize_page(self, data, pg):
